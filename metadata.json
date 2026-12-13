@@ -1,0 +1,6 @@
+{
+  "name": "DataPro - Analytics Coach",
+  "description": "Plataforma de análisis táctico, cronómetro en vivo, escaneo de planillas con Gemini IA y sincronización en tiempo real con Firebase para Copa Ciudad Pereira.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

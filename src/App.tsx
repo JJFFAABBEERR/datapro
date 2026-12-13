@@ -1,0 +1,1470 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BarChart3,
+  CheckCircle2,
+  ClipboardCheck,
+  Cloud,
+  CloudOff,
+  FileText,
+  FolderOpen,
+  LogIn,
+  LogOut,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Shield,
+  Shirt,
+  Timer,
+  TriangleAlert,
+  WifiOff,
+} from 'lucide-react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocFromServer,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
+import type {
+  ClockPeriod,
+  MatchMediaItem,
+  MatchSheet,
+  PossessionOwner,
+  StatKey,
+  TabKey,
+  TeamSheet,
+  TeamSide,
+} from './types';
+import {
+  buildFirestoreMatchPayload,
+  buildUserProfilePayload,
+  createBlankMatch,
+  ensureMatchSchema,
+  getComputedScore,
+  getFormattedClockInfo,
+} from './utils/matchHelpers';
+import { SignaturePad } from './components/SignaturePad';
+import { TeamRosterTab } from './components/TeamRosterTab';
+import { StatsTab } from './components/StatsTab';
+import { EventsTab } from './components/EventsTab';
+import { OfficialSheetTab } from './components/OfficialSheetTab';
+import { MatchesModal } from './components/MatchesModal';
+import { ConfirmModal } from './components/ConfirmModal';
+
+const STORAGE_KEY_MATCHES = 'datapro_ccp_matches_v2';
+const STORAGE_KEY_ACTIVE_ID = 'datapro_ccp_active_id_v2';
+const STORAGE_KEY_SYNC_QUEUE = 'datapro_ccp_sync_queue_v2';
+
+function loadInitialMatches(): {
+  matches: Record<string, MatchSheet>;
+  activeId: string;
+  queue: string[];
+} {
+  try {
+    const rawMatches = localStorage.getItem(STORAGE_KEY_MATCHES);
+    const parsed: Record<string, MatchSheet> = {};
+    if (rawMatches) {
+      const obj = JSON.parse(rawMatches) as Record<string, Partial<MatchSheet>>;
+      Object.keys(obj).forEach((k) => {
+        const normalized = ensureMatchSchema({ ...obj[k], id: obj[k]?.id || k });
+        parsed[normalized.id] = normalized;
+      });
+    }
+    const rawQueue = localStorage.getItem(STORAGE_KEY_SYNC_QUEUE);
+    const queue = rawQueue ? (JSON.parse(rawQueue) as string[]) : [];
+    const savedActiveId = localStorage.getItem(STORAGE_KEY_ACTIVE_ID);
+
+    if (Object.keys(parsed).length === 0) {
+      const initial = createBlankMatch();
+      parsed[initial.id] = initial;
+      return { matches: parsed, activeId: initial.id, queue: [initial.id] };
+    }
+
+    const activeId = savedActiveId && parsed[savedActiveId] ? savedActiveId : Object.keys(parsed)[0];
+    return { matches: parsed, activeId, queue };
+  } catch {
+    const fallback = createBlankMatch();
+    return { matches: { [fallback.id]: fallback }, activeId: fallback.id, queue: [fallback.id] };
+  }
+}
+
+export default function App() {
+  const initialState = useMemo(() => loadInitialMatches(), []);
+
+  const [matchesMap, setMatchesMap] = useState<Record<string, MatchSheet>>(initialState.matches);
+  const [activeMatchId, setActiveMatchId] = useState<string>(initialState.activeId);
+  const [pendingSyncIds, setPendingSyncIds] = useState<Set<string>>(
+    () => new Set(initialState.queue)
+  );
+  const [activeTab, setActiveTab] = useState<TabKey>('datos');
+
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [profileReady, setProfileReady] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [mediaItems, setMediaItems] = useState<MatchMediaItem[]>([]);
+  const [fatalError, setFatalError] = useState<Error | null>(null);
+
+  const [matchesModalOpen, setMatchesModalOpen] = useState(false);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    open: boolean;
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  }>({ open: false, title: '', message: '', onConfirm: () => {} });
+
+  const [toast, setToast] = useState<{
+    visible: boolean;
+    message: string;
+    tone: 'success' | 'warning' | 'error';
+  }>({ visible: false, message: '', tone: 'success' });
+
+  const toastTimerRef = useRef<number | null>(null);
+  const syncDebounceRef = useRef<number | null>(null);
+  const syncInFlightRef = useRef(false);
+  const syncQueuedAgainRef = useRef(false);
+  const matchesRef = useRef(matchesMap);
+  const pendingRef = useRef(pendingSyncIds);
+  const userRef = useRef(user);
+  const profileReadyRef = useRef(profileReady);
+
+  matchesRef.current = matchesMap;
+  pendingRef.current = pendingSyncIds;
+  userRef.current = user;
+  profileReadyRef.current = profileReady;
+
+  if (fatalError) {
+    throw fatalError;
+  }
+
+  const showToast = useCallback(
+    (message: string, tone: 'success' | 'warning' | 'error' = 'success') => {
+      setToast({ visible: true, message, tone });
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast((prev) => ({ ...prev, visible: false }));
+      }, 3200);
+    },
+    []
+  );
+
+  const currentMatch = matchesMap[activeMatchId] || Object.values(matchesMap)[0];
+
+  // Persist local state
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_MATCHES, JSON.stringify(matchesMap));
+      localStorage.setItem(STORAGE_KEY_ACTIVE_ID, activeMatchId);
+      localStorage.setItem(STORAGE_KEY_SYNC_QUEUE, JSON.stringify(Array.from(pendingSyncIds)));
+    } catch (err) {
+      console.warn('No se pudo guardar en localStorage:', err);
+    }
+  }, [matchesMap, activeMatchId, pendingSyncIds]);
+
+  // Online/offline listeners
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      showToast('Conexión restaurada. Sincronizando cambios...', 'success');
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      showToast('Sin conexión. Tus cambios se guardan localmente.', 'warning');
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [showToast]);
+
+  // Sync queued matches to Firestore (serialized via syncInFlightRef)
+  const processSyncQueue = useCallback(async () => {
+    const currentUser = userRef.current;
+    if (
+      !navigator.onLine ||
+      !currentUser ||
+      !profileReadyRef.current ||
+      pendingRef.current.size === 0
+    ) {
+      return;
+    }
+
+    if (syncInFlightRef.current) {
+      syncQueuedAgainRef.current = true;
+      return;
+    }
+
+    syncInFlightRef.current = true;
+    setIsSyncing(true);
+    const idsToSync = Array.from(pendingRef.current);
+    const syncedIds: string[] = [];
+
+    try {
+      for (const matchId of idsToSync) {
+        const matchData = matchesRef.current[matchId];
+        if (!matchData) {
+          syncedIds.push(matchId);
+          continue;
+        }
+
+        const matchPath = `users/${currentUser.uid}/matches/${matchId}`;
+        const matchDocRef = doc(db, 'users', currentUser.uid, 'matches', matchId);
+
+        let isCreate = true;
+        try {
+          const existingSnap = await getDocFromServer(matchDocRef);
+          isCreate = !existingSnap.exists();
+        } catch (err) {
+          try {
+            handleFirestoreError(err, OperationType.GET, matchPath);
+          } catch (structuredErr) {
+            setFatalError(structuredErr as Error);
+            return;
+          }
+        }
+
+        const payload = buildFirestoreMatchPayload(matchData, currentUser.uid, isCreate, matchId);
+
+        try {
+          if (isCreate) {
+            await setDoc(matchDocRef, payload);
+          } else {
+            await updateDoc(matchDocRef, payload);
+          }
+        } catch (err) {
+          console.error('Match sync failed payload shape:', {
+            isCreate,
+            matchId,
+            keysCount: Object.keys(payload).length,
+            roomCodeLen: String(payload.roomCode ?? '').length,
+            fechaLen: String(payload.fecha ?? '').length,
+            horaLen: String(payload.hora ?? '').length,
+            localFormacion: (payload.local as { formacion?: string })?.formacion,
+            visitFormacion: (payload.visitante as { formacion?: string })?.formacion,
+            localTitularesLen: (payload.local as { titulares?: unknown[] })?.titulares?.length,
+            localSuplentesLen: (payload.local as { suplentes?: unknown[] })?.suplentes?.length,
+            visitTitularesLen: (payload.visitante as { titulares?: unknown[] })?.titulares?.length,
+            visitSuplentesLen: (payload.visitante as { suplentes?: unknown[] })?.suplentes?.length,
+            reloj: payload.reloj,
+            posesion: payload.posesion,
+            golesEventosLen: (payload.golesEventos as unknown[])?.length,
+            cambiosEventosLen: (payload.cambiosEventos as unknown[])?.length,
+          });
+          try {
+            handleFirestoreError(
+              err,
+              isCreate ? OperationType.CREATE : OperationType.UPDATE,
+              matchPath
+            );
+          } catch (structuredErr) {
+            setFatalError(structuredErr as Error);
+            return;
+          }
+        }
+
+        syncedIds.push(matchId);
+        setMatchesMap((prev) =>
+          prev[matchId] ? { ...prev, [matchId]: { ...prev[matchId], hasRemoteRecord: true } } : prev
+        );
+      }
+
+      if (syncedIds.length > 0) {
+        setPendingSyncIds((prev) => {
+          const next = new Set(prev);
+          syncedIds.forEach((id) => next.delete(id));
+          return next;
+        });
+      }
+    } finally {
+      syncInFlightRef.current = false;
+      setIsSyncing(false);
+      if (syncQueuedAgainRef.current) {
+        syncQueuedAgainRef.current = false;
+        window.setTimeout(() => void processSyncQueue(), 100);
+      }
+    }
+  }, []);
+
+  // Auth listener & User profile initialization
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setProfileReady(false);
+      profileReadyRef.current = false;
+      setUser(nextUser);
+      userRef.current = nextUser;
+      setAuthReady(true);
+
+      if (nextUser) {
+        const userPath = `users/${nextUser.uid}`;
+        try {
+          const userRefDoc = doc(db, 'users', nextUser.uid);
+          const snap = await getDocFromServer(userRefDoc);
+          if (!snap.exists()) {
+            await setDoc(userRefDoc, buildUserProfilePayload(nextUser, true));
+          } else {
+            await updateDoc(userRefDoc, buildUserProfilePayload(nextUser, false));
+          }
+          setProfileReady(true);
+          profileReadyRef.current = true;
+          // Queue all local unsynced matches upon sign-in
+          setPendingSyncIds((prev) => {
+            const next = new Set(prev);
+            Object.keys(matchesRef.current).forEach((id) => {
+              if (!matchesRef.current[id].hasRemoteRecord) {
+                next.add(id);
+              }
+            });
+            return next;
+          });
+        } catch (err) {
+          try {
+            handleFirestoreError(err, OperationType.WRITE, userPath);
+          } catch (structuredErr) {
+            setFatalError(structuredErr as Error);
+          }
+        }
+      } else {
+        setMediaItems([]);
+      }
+    });
+
+    return () => unsub();
+  }, []);
+
+  // Trigger sync when profile is ready and online
+  useEffect(() => {
+    if (isOnline && user && profileReady && pendingSyncIds.size > 0) {
+      void processSyncQueue();
+    }
+  }, [isOnline, user, profileReady, pendingSyncIds.size, processSyncQueue]);
+
+  // Firestore real-time matches listener
+  useEffect(() => {
+    if (!authReady || !user || !profileReady) return;
+
+    const matchesPath = `users/${user.uid}/matches`;
+    const q = query(collection(db, 'users', user.uid, 'matches'), where('ownerId', '==', user.uid));
+
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        setMatchesMap((prev) => {
+          const next = { ...prev };
+          let changed = false;
+
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data() as Partial<MatchSheet> & {
+              updatedAt?: { toMillis?: () => number };
+            };
+            const remoteUpdatedMs = data.updatedAt?.toMillis ? data.updatedAt.toMillis() : 0;
+            const localMatch = prev[docSnap.id];
+            const isLocallyDirty = pendingRef.current.has(docSnap.id);
+
+            if (!isLocallyDirty) {
+              if (!localMatch || !localMatch.hasRemoteRecord || remoteUpdatedMs >= (localMatch.updatedAtLocal || 0)) {
+                next[docSnap.id] = ensureMatchSchema({
+                  ...data,
+                  id: docSnap.id,
+                  updatedAtLocal: remoteUpdatedMs || Date.now(),
+                  hasRemoteRecord: true,
+                });
+                changed = true;
+              }
+            }
+          });
+
+          return changed ? next : prev;
+        });
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, matchesPath);
+        } catch (structuredErr) {
+          setFatalError(structuredErr as Error);
+        }
+      }
+    );
+
+    return () => unsub();
+  }, [authReady, user, profileReady]);
+
+  // Firestore real-time media listener for active match
+  useEffect(() => {
+    if (!authReady || !user || !profileReady || !activeMatchId) {
+      setMediaItems([]);
+      return;
+    }
+
+    const mediaPath = `users/${user.uid}/matches/${activeMatchId}/media`;
+    const q = query(
+      collection(db, 'users', user.uid, 'matches', activeMatchId, 'media'),
+      where('ownerId', '==', user.uid)
+    );
+
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const items: MatchMediaItem[] = [];
+        snapshot.forEach((d) => {
+          items.push({ ...(d.data() as Omit<MatchMediaItem, 'id'>), id: d.id });
+        });
+        setMediaItems(items);
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, mediaPath);
+        } catch (structuredErr) {
+          setFatalError(structuredErr as Error);
+        }
+      }
+    );
+
+    return () => unsub();
+  }, [authReady, user, profileReady, activeMatchId]);
+
+  // Update active match helper
+  const updateCurrentMatch = useCallback(
+    (updater: (prev: MatchSheet) => MatchSheet, immediateSync = false) => {
+      setMatchesMap((prev) => {
+        const existing = prev[activeMatchId];
+        if (!existing) return prev;
+        const updated = ensureMatchSchema({
+          ...updater(existing),
+          updatedAtLocal: Date.now(),
+        });
+        return { ...prev, [activeMatchId]: updated };
+      });
+
+      setPendingSyncIds((prev) => {
+        const next = new Set(prev);
+        next.add(activeMatchId);
+        return next;
+      });
+
+      if (immediateSync) {
+        window.setTimeout(() => void processSyncQueue(), 50);
+      } else {
+        if (syncDebounceRef.current) window.clearTimeout(syncDebounceRef.current);
+        syncDebounceRef.current = window.setTimeout(() => {
+          void processSyncQueue();
+        }, 900);
+      }
+    },
+    [activeMatchId, processSyncQueue]
+  );
+
+  // Live Clock & Possession ticker
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setMatchesMap((prev) => {
+        const m = prev[activeMatchId];
+        if (!m || !m.reloj.running) return prev;
+
+        const now = Date.now();
+        const last = m.reloj.lastTickTimestamp || now;
+        const deltaSec = Math.floor((now - last) / 1000);
+        if (deltaSec < 1) return prev;
+
+        const nextReloj = {
+          ...m.reloj,
+          lastTickTimestamp: last + deltaSec * 1000,
+          elapsed1T: m.reloj.periodo === '1T' ? m.reloj.elapsed1T + deltaSec : m.reloj.elapsed1T,
+          elapsed2T: m.reloj.periodo === '2T' ? m.reloj.elapsed2T + deltaSec : m.reloj.elapsed2T,
+          elapsedAdic:
+            m.reloj.periodo === 'ADICIONAL' ? m.reloj.elapsedAdic + deltaSec : m.reloj.elapsedAdic,
+        };
+
+        const nextPosesion = { ...m.posesion };
+        if (m.reloj.possessionOwner === 'local' || m.reloj.possessionOwner === 'visitante') {
+          if (m.reloj.periodo === '1T') {
+            if (m.reloj.possessionOwner === 'local') nextPosesion.secLocal1T += deltaSec;
+            else nextPosesion.secVisit1T += deltaSec;
+            const tot = nextPosesion.secLocal1T + nextPosesion.secVisit1T;
+            if (tot > 0) nextPosesion.local1T = Math.round((nextPosesion.secLocal1T / tot) * 100);
+          } else {
+            if (m.reloj.possessionOwner === 'local') nextPosesion.secLocal2T += deltaSec;
+            else nextPosesion.secVisit2T += deltaSec;
+            const tot = nextPosesion.secLocal2T + nextPosesion.secVisit2T;
+            if (tot > 0) nextPosesion.local2T = Math.round((nextPosesion.secLocal2T / tot) * 100);
+          }
+        }
+
+        return {
+          ...prev,
+          [activeMatchId]: {
+            ...m,
+            reloj: nextReloj,
+            posesion: nextPosesion,
+            updatedAtLocal: Date.now(),
+          },
+        };
+      });
+    }, 250);
+
+    return () => window.clearInterval(timer);
+  }, [activeMatchId]);
+
+  // Auth handlers
+  const handleGoogleSignIn = async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('Sesión iniciada. Sincronización en tiempo real activa.', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo iniciar sesión.';
+      showToast(msg, 'error');
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      showToast('Sesión cerrada. Modo local activo.', 'warning');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error al cerrar sesión.';
+      showToast(msg, 'error');
+    }
+  };
+
+  // Match actions
+  const handleCreateMatch = () => {
+    const newMatch = createBlankMatch();
+    setMatchesMap((prev) => ({ ...prev, [newMatch.id]: newMatch }));
+    setActiveMatchId(newMatch.id);
+    setPendingSyncIds((prev) => new Set(prev).add(newMatch.id));
+    setMatchesModalOpen(false);
+    window.setTimeout(() => void processSyncQueue(), 80);
+    showToast('Nueva planilla creada.', 'success');
+  };
+
+  const handleDeleteMatch = (id: string) => {
+    setConfirmDialog({
+      open: true,
+      title: 'Eliminar planilla',
+      message: '¿Seguro que deseas eliminar este partido de forma permanente?',
+      onConfirm: async () => {
+        setConfirmDialog((prev) => ({ ...prev, open: false }));
+        setMatchesMap((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          if (activeMatchId === id) {
+            const firstId = Object.keys(next)[0];
+            if (firstId) setActiveMatchId(firstId);
+          }
+          return next;
+        });
+        setPendingSyncIds((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+
+        if (user) {
+          const matchPath = `users/${user.uid}/matches/${id}`;
+          try {
+            await deleteDoc(doc(db, 'users', user.uid, 'matches', id));
+          } catch (err) {
+            try {
+              handleFirestoreError(err, OperationType.DELETE, matchPath);
+            } catch (structuredErr) {
+              setFatalError(structuredErr as Error);
+              return;
+            }
+          }
+        }
+        showToast('Planilla eliminada.', 'warning');
+      },
+    });
+  };
+
+  const handleExportCurrent = () => {
+    if (!currentMatch) return;
+    const dataStr =
+      'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(currentMatch, null, 2));
+    const a = document.createElement('a');
+    a.href = dataStr;
+    a.download = `DataPro_${currentMatch.local.nombre}_vs_${currentMatch.visitante.nombre}_${currentMatch.fecha}.json`.replace(
+      /\s+/g,
+      '_'
+    );
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast('Archivo JSON exportado.', 'success');
+  };
+
+  const handleImportJson = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const raw = JSON.parse(String(e.target?.result ?? '{}')) as Partial<MatchSheet>;
+        const imported = ensureMatchSchema({
+          ...raw,
+          id: raw.id || `match_${Date.now()}`,
+          hasRemoteRecord: false,
+        });
+        setMatchesMap((prev) => ({ ...prev, [imported.id]: imported }));
+        setActiveMatchId(imported.id);
+        setPendingSyncIds((prev) => new Set(prev).add(imported.id));
+        setMatchesModalOpen(false);
+        window.setTimeout(() => void processSyncQueue(), 80);
+        showToast('Planilla importada y puesta en cola de sincronización.', 'success');
+      } catch {
+        showToast('El archivo JSON no tiene un formato válido.', 'error');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  // Media attachment persistence to Firestore
+  const handleSaveMediaThumbnail = async (
+    side: TeamSide,
+    fileName: string,
+    mimeType: string,
+    dataUrl: string
+  ) => {
+    if (!user || !currentMatch) return;
+
+    // Ensure parent match document exists before writing media subcollection (Master Gate)
+    if (!currentMatch.hasRemoteRecord) {
+      await processSyncQueue();
+    }
+
+    const mediaPath = `users/${user.uid}/matches/${currentMatch.id}/media`;
+    try {
+      const colRef = collection(db, 'users', user.uid, 'matches', currentMatch.id, 'media');
+      const tempDocRef = doc(colRef);
+      await setDoc(tempDocRef, {
+        id: tempDocRef.id,
+        ownerId: user.uid,
+        matchId: currentMatch.id,
+        side,
+        fileName: fileName.slice(0, 160),
+        mimeType: mimeType.slice(0, 64),
+        dataUrl: dataUrl.slice(0, 248000),
+        createdAt: serverTimestamp(),
+      });
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.CREATE, mediaPath);
+      } catch (structuredErr) {
+        setFatalError(structuredErr as Error);
+      }
+    }
+  };
+
+  const handleDeleteMedia = async (mediaId: string) => {
+    if (!user || !currentMatch) return;
+    const mediaDocPath = `users/${user.uid}/matches/${currentMatch.id}/media/${mediaId}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'matches', currentMatch.id, 'media', mediaId));
+      showToast('Imagen eliminada de Firestore.', 'warning');
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.DELETE, mediaDocPath);
+      } catch (structuredErr) {
+        setFatalError(structuredErr as Error);
+      }
+    }
+  };
+
+  // Score, clock, stats & event handlers
+  const adjustMainScore = (side: TeamSide, delta: number) => {
+    updateCurrentMatch((m) => {
+      if (m.autoCalcGoals) {
+        const key1 = side === 'local' ? 'local1T' : 'visit1T';
+        const key2 = side === 'local' ? 'local2T' : 'visit2T';
+        const nextGoles = { ...m.stats.goles };
+        if (delta > 0) {
+          nextGoles[key2] += 1;
+        } else if (nextGoles[key2] > 0) {
+          nextGoles[key2] -= 1;
+        } else if (nextGoles[key1] > 0) {
+          nextGoles[key1] -= 1;
+        }
+        return { ...m, stats: { ...m.stats, goles: nextGoles } };
+      }
+
+      return side === 'local'
+        ? { ...m, manualScoreLocal: Math.max(0, m.manualScoreLocal + delta) }
+        : { ...m, manualScoreVisit: Math.max(0, m.manualScoreVisit + delta) };
+    });
+  };
+
+  const toggleClock = () => {
+    updateCurrentMatch(
+      (m) => ({
+        ...m,
+        reloj: {
+          ...m.reloj,
+          running: !m.reloj.running,
+          lastTickTimestamp: !m.reloj.running ? Date.now() : null,
+        },
+      }),
+      true
+    );
+  };
+
+  const setClockPeriod = (periodo: ClockPeriod) => {
+    updateCurrentMatch(
+      (m) => ({
+        ...m,
+        reloj: {
+          ...m.reloj,
+          periodo,
+          lastTickTimestamp: m.reloj.running ? Date.now() : null,
+        },
+      }),
+      true
+    );
+  };
+
+  const resetCurrentPeriodClock = () => {
+    if (!currentMatch) return;
+    setConfirmDialog({
+      open: true,
+      title: 'Reiniciar periodo',
+      message: `¿Deseas reiniciar a 00:00 el cronómetro del periodo ${currentMatch.reloj.periodo}?`,
+      onConfirm: () => {
+        setConfirmDialog((prev) => ({ ...prev, open: false }));
+        updateCurrentMatch(
+          (m) => ({
+            ...m,
+            reloj: {
+              ...m.reloj,
+              elapsed1T: m.reloj.periodo === '1T' ? 0 : m.reloj.elapsed1T,
+              elapsed2T: m.reloj.periodo === '2T' ? 0 : m.reloj.elapsed2T,
+              elapsedAdic: m.reloj.periodo === 'ADICIONAL' ? 0 : m.reloj.elapsedAdic,
+              running: false,
+              lastTickTimestamp: null,
+            },
+          }),
+          true
+        );
+        showToast('Cronómetro reiniciado a 00:00.', 'warning');
+      },
+    });
+  };
+
+  const setPossessionOwner = (owner: PossessionOwner) => {
+    updateCurrentMatch(
+      (m) => ({
+        ...m,
+        reloj: {
+          ...m.reloj,
+          possessionOwner: owner,
+          running: owner !== 'neutral' && !m.reloj.running ? true : m.reloj.running,
+          lastTickTimestamp:
+            owner !== 'neutral' && !m.reloj.running ? Date.now() : m.reloj.lastTickTimestamp,
+        },
+      }),
+      true
+    );
+  };
+
+  const scoreLocal = currentMatch ? getComputedScore(currentMatch, 'local') : 0;
+  const scoreVisit = currentMatch ? getComputedScore(currentMatch, 'visitante') : 0;
+  const clockInfo = currentMatch
+    ? getFormattedClockInfo(currentMatch)
+    : { mmss: '00:00', mins: 0, secs: 0, eventMinuteStr: "1' 1T" };
+  const totPosLocal = currentMatch
+    ? Math.round((currentMatch.posesion.local1T + currentMatch.posesion.local2T) / 2)
+    : 50;
+  const totPosVisit = 100 - totPosLocal;
+
+  const navItems: Array<{ key: TabKey; label: string; icon: React.ReactNode }> = [
+    { key: 'datos', label: 'Datos', icon: <ClipboardCheck className="w-4 h-4" /> },
+    { key: 'local', label: 'Local', icon: <Shield className="w-4 h-4" /> },
+    { key: 'visitante', label: 'Visitante', icon: <Shirt className="w-4 h-4" /> },
+    { key: 'estadisticas', label: 'Stats', icon: <BarChart3 className="w-4 h-4" /> },
+    { key: 'incidencias', label: 'Eventos', icon: <Timer className="w-4 h-4" /> },
+    { key: 'planilla', label: 'Planilla', icon: <FileText className="w-4 h-4" /> },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col pb-20 lg:pb-8">
+      {/* Toast Notification */}
+      {toast.visible && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-none no-print">
+          <div className="bg-slate-900 border border-slate-700 text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-3 text-xs font-semibold">
+            {toast.tone === 'success' && (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            )}
+            {toast.tone === 'warning' && <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />}
+            {toast.tone === 'error' && (
+              <TriangleAlert className="w-4 h-4 text-rose-400 shrink-0" />
+            )}
+            <span>{toast.message}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Modals */}
+      <MatchesModal
+        open={matchesModalOpen}
+        matches={Object.values(matchesMap)}
+        activeMatchId={activeMatchId}
+        pendingSyncIds={pendingSyncIds}
+        onClose={() => setMatchesModalOpen(false)}
+        onSelectMatch={(id) => {
+          setActiveMatchId(id);
+          setMatchesModalOpen(false);
+          showToast('Partido cargado.', 'success');
+        }}
+        onCreateMatch={handleCreateMatch}
+        onDeleteMatch={handleDeleteMatch}
+        onExportCurrent={handleExportCurrent}
+        onImportJson={handleImportJson}
+      />
+
+      <ConfirmModal
+        open={confirmDialog.open}
+        title={confirmDialog.title}
+        message={confirmDialog.message}
+        onCancel={() => setConfirmDialog((prev) => ({ ...prev, open: false }))}
+        onConfirm={confirmDialog.onConfirm}
+      />
+
+      {/* Top Bar (Single Row, <= 56px on Mobile) */}
+      <header className="sticky top-0 z-40 h-14 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 no-print">
+        <div className="max-w-7xl mx-auto h-full px-3 sm:px-5 flex items-center justify-between gap-4">
+          {/* Zone 1: Brand Title */}
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="font-display font-extrabold text-base sm:text-lg tracking-tight text-white whitespace-nowrap">
+              DataPro
+            </span>
+          </div>
+
+          {/* Zone 2: Desktop Navigation Links */}
+          <nav className="hidden lg:flex items-center gap-1" aria-label="Navegación principal">
+            {navItems.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setActiveTab(item.key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  activeTab === item.key
+                    ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/40'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+
+          {/* Zone 3: Auth, Sync & Match Manager Actions */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (!user) {
+                  void handleGoogleSignIn();
+                } else {
+                  void processSyncQueue();
+                  showToast('Sincronización actualizada.', 'success');
+                }
+              }}
+              className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            >
+              {!isOnline ? (
+                <>
+                  <WifiOff className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="text-amber-300 hidden sm:inline">Sin conexión</span>
+                </>
+              ) : !user ? (
+                <>
+                  <CloudOff className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="text-slate-300 hidden sm:inline">Solo local</span>
+                </>
+              ) : isSyncing || pendingSyncIds.size > 0 ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 text-sky-400 animate-spin" />
+                  <span className="text-sky-300 hidden sm:inline">Sincronizando</span>
+                </>
+              ) : (
+                <>
+                  <Cloud className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="text-emerald-300 hidden sm:inline">Sincronizado</span>
+                </>
+              )}
+            </button>
+
+            {authReady && !user ? (
+              <button
+                type="button"
+                onClick={() => void handleGoogleSignIn()}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Conectar Google</span>
+              </button>
+            ) : (
+              user && (
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  title={`Conectado como ${user.email || user.displayName}. Toca para salir.`}
+                  className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName || 'Usuario'}
+                      referrerPolicy="no-referrer"
+                      className="w-5 h-5 rounded-full object-cover"
+                    />
+                  ) : (
+                    <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center">
+                      {(user.displayName || user.email || 'U')[0]?.toUpperCase()}
+                    </span>
+                  )}
+                  <span className="hidden md:inline max-w-[110px] truncate">
+                    {user.displayName || user.email}
+                  </span>
+                  <LogOut className="w-3.5 h-3.5 text-slate-400" />
+                </button>
+              )
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMatchesModalOpen(true)}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">Partidos</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Workspace */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 pt-4 space-y-4">
+        {/* Live Match Strip: Match Metadata, Scoreboard & Clock */}
+        {currentMatch && (
+          <section className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4 space-y-3 no-print">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              {/* Scoreboard summary + tournament metadata */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 flex-1 min-w-0">
+                <div className="flex items-center gap-2 text-xs text-slate-400 min-w-0">
+                  <span className="font-semibold text-amber-400 truncate">
+                    {currentMatch.torneo || 'COPA CIUDAD PEREIRA'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="shrink-0">{currentMatch.fecha}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="shrink-0">{currentMatch.categoria || 'ÚNICA'}</span>
+                </div>
+
+                <div className="flex items-center justify-between sm:justify-end gap-3 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2">
+                  <span className="text-xs font-bold text-sky-400 truncate max-w-[130px]">
+                    {currentMatch.local.nombre || 'LOCAL'}
+                  </span>
+                  <div className="font-mono text-base font-extrabold tabular-nums flex items-center gap-2 shrink-0">
+                    <span className="text-sky-400">{scoreLocal}</span>
+                    <span className="text-slate-500">-</span>
+                    <span className="text-amber-400">{scoreVisit}</span>
+                  </div>
+                  <span className="text-xs font-bold text-amber-400 truncate max-w-[130px] text-right">
+                    {currentMatch.visitante.nombre || 'VISITANTE'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Live Match Clock & Possession Controls */}
+              <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-800">
+                <div className="flex items-center gap-1.5">
+                  <div className="flex bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[11px] font-bold">
+                    {(['1T', '2T', 'ADICIONAL'] as ClockPeriod[]).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setClockPeriod(p)}
+                        className={`px-2 py-1 rounded transition-colors ${
+                          currentMatch.reloj.periodo === p
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {p === 'ADICIONAL' ? '+ADIC' : p}
+                      </button>
+                    ))}
+                  </div>
+
+                  <select
+                    aria-label="Minutos adicionales"
+                    value={currentMatch.reloj.addedMinutes}
+                    onChange={(e) =>
+                      updateCurrentMatch((m) => ({
+                        ...m,
+                        reloj: { ...m.reloj, addedMinutes: Number(e.target.value) },
+                      }))
+                    }
+                    className="h-8 bg-slate-950 border border-amber-500/40 rounded-lg px-1.5 text-amber-300 font-mono font-bold text-xs focus:outline-none"
+                  >
+                    {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((min) => (
+                      <option key={min} value={min}>
+                        +{min}&apos;
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="bg-slate-950 border border-slate-700 px-2.5 py-1 rounded-lg flex items-center gap-1.5">
+                    <span
+                      className={`font-mono text-sm font-extrabold tabular-nums ${
+                        currentMatch.reloj.running ? 'text-emerald-400' : 'text-amber-300'
+                      }`}
+                    >
+                      {clockInfo.mmss}
+                    </span>
+                    {currentMatch.reloj.addedMinutes > 0 && (
+                      <span className="font-mono text-[10px] font-bold text-amber-400">
+                        +{currentMatch.reloj.addedMinutes}&apos;
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    aria-label={currentMatch.reloj.running ? 'Pausar cronómetro' : 'Iniciar cronómetro'}
+                    onClick={toggleClock}
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
+                      currentMatch.reloj.running
+                        ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                    }`}
+                  >
+                    {currentMatch.reloj.running ? (
+                      <Pause className="w-3.5 h-3.5" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label="Reiniciar periodo"
+                    onClick={resetCurrentPeriodClock}
+                    className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 flex items-center justify-center"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setPossessionOwner('local')}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold font-mono tabular-nums transition-colors ${
+                      currentMatch.reloj.possessionOwner === 'local'
+                        ? 'bg-sky-600 text-white'
+                        : 'text-sky-400 hover:bg-slate-900'
+                    }`}
+                  >
+                    LOC {totPosLocal}%
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Detener posesión"
+                    onClick={() => setPossessionOwner('neutral')}
+                    className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
+                      currentMatch.reloj.possessionOwner === 'neutral'
+                        ? 'bg-slate-700 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Pause className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPossessionOwner('visitante')}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold font-mono tabular-nums transition-colors ${
+                      currentMatch.reloj.possessionOwner === 'visitante'
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'text-amber-400 hover:bg-slate-900'
+                    }`}
+                  >
+                    {totPosVisit}% VIS
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Tab 1: Datos y Marcador */}
+        {currentMatch && activeTab === 'datos' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              {/* Official Scoreboard Card */}
+              <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-amber-400">Marcador Oficial</h2>
+                  <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={currentMatch.autoCalcGoals}
+                      onChange={(e) =>
+                        updateCurrentMatch((m) => ({ ...m, autoCalcGoals: e.target.checked }))
+                      }
+                      className="rounded bg-slate-800 border-slate-600 text-emerald-500 focus:ring-0"
+                    />
+                    <span>Auto-calcular por 1T/2T</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-3 items-center gap-2 text-center">
+                  <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-2">
+                    <div className="text-xs font-bold text-sky-400">LOCAL</div>
+                    <div className="text-xs text-slate-300 truncate">{currentMatch.local.nombre}</div>
+                    <div className="flex items-center justify-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label="Restar gol local"
+                        onClick={() => adjustMainScore('local', -1)}
+                        className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
+                      >
+                        -
+                      </button>
+                      <span className="font-mono text-2xl font-extrabold text-white w-8 tabular-nums">
+                        {scoreLocal}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Sumar gol local"
+                        onClick={() => adjustMainScore('local', 1)}
+                        className="w-9 h-9 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col items-center justify-center gap-1">
+                    <span className="text-xs font-bold text-slate-500">VS</span>
+                    <span className="text-xs font-semibold text-emerald-400">
+                      {currentMatch.categoria || 'ÚNICA'}
+                    </span>
+                  </div>
+
+                  <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-2">
+                    <div className="text-xs font-bold text-amber-400">VISITANTE</div>
+                    <div className="text-xs text-slate-300 truncate">
+                      {currentMatch.visitante.nombre}
+                    </div>
+                    <div className="flex items-center justify-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label="Restar gol visitante"
+                        onClick={() => adjustMainScore('visitante', -1)}
+                        className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
+                      >
+                        -
+                      </button>
+                      <span className="font-mono text-2xl font-extrabold text-white w-8 tabular-nums">
+                        {scoreVisit}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Sumar gol visitante"
+                        onClick={() => adjustMainScore('visitante', 1)}
+                        className="w-9 h-9 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Match Details Form */}
+              <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <h2 className="text-sm font-bold text-emerald-400 border-b border-slate-800 pb-2">
+                  Datos del Encuentro
+                </h2>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">Fecha</label>
+                    <input
+                      type="date"
+                      value={currentMatch.fecha}
+                      onChange={(e) =>
+                        updateCurrentMatch((m) => ({ ...m, fecha: e.target.value }))
+                      }
+                      className="w-full h-10 bg-slate-950 border border-slate-700 rounded-xl px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">Hora</label>
+                    <input
+                      type="time"
+                      value={currentMatch.hora}
+                      onChange={(e) =>
+                        updateCurrentMatch((m) => ({ ...m, hora: e.target.value }))
+                      }
+                      className="w-full h-10 bg-slate-950 border border-slate-700 rounded-xl px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="col-span-2 sm:col-span-1">
+                    <label className="block text-xs font-medium text-slate-400 mb-1">Cancha</label>
+                    <input
+                      type="text"
+                      value={currentMatch.cancha}
+                      placeholder="Estadio / Cancha"
+                      onChange={(e) =>
+                        updateCurrentMatch((m) => ({ ...m, cancha: e.target.value }))
+                      }
+                      className="w-full h-10 bg-slate-950 border border-slate-700 rounded-xl px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Categoría
+                    </label>
+                    <input
+                      type="text"
+                      value={currentMatch.categoria}
+                      placeholder="Mayores / Sub-20"
+                      onChange={(e) =>
+                        updateCurrentMatch((m) => ({ ...m, categoria: e.target.value }))
+                      }
+                      className="w-full h-10 bg-slate-950 border border-slate-700 rounded-xl px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">Torneo</label>
+                    <input
+                      type="text"
+                      value={currentMatch.torneo}
+                      onChange={(e) =>
+                        updateCurrentMatch((m) => ({ ...m, torneo: e.target.value }))
+                      }
+                      className="w-full h-10 bg-slate-950 border border-slate-700 rounded-xl px-3 text-xs text-amber-300 font-semibold focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Árbitro Central
+                    </label>
+                    <input
+                      type="text"
+                      value={currentMatch.arbitro}
+                      placeholder="Nombre del árbitro"
+                      onChange={(e) =>
+                        updateCurrentMatch((m) => ({ ...m, arbitro: e.target.value }))
+                      }
+                      className="w-full h-10 bg-slate-950 border border-slate-700 rounded-xl px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Observaciones */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2">
+              <label className="block text-sm font-bold text-amber-400">
+                Observaciones del Partido
+              </label>
+              <textarea
+                rows={3}
+                value={currentMatch.observaciones}
+                placeholder="Novedades disciplinarias, estado del terreno, tiempo de reposición..."
+                onChange={(e) =>
+                  updateCurrentMatch((m) => ({ ...m, observaciones: e.target.value }))
+                }
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            {/* Firmas Digitales */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <h2 className="text-sm font-bold text-sky-400">Firmas Digitales</h2>
+                <span className="text-xs text-slate-400">Traza con dedo o cursor</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <SignaturePad
+                  label="Firma DT Local"
+                  accentClass="text-sky-400"
+                  value={currentMatch.firmas.dtLocal}
+                  onChange={(dtLocal) =>
+                    updateCurrentMatch((m) => ({
+                      ...m,
+                      firmas: { ...m.firmas, dtLocal },
+                    }))
+                  }
+                />
+                <SignaturePad
+                  label="Firma DT Visitante"
+                  accentClass="text-amber-400"
+                  value={currentMatch.firmas.dtVisitante}
+                  onChange={(dtVisitante) =>
+                    updateCurrentMatch((m) => ({
+                      ...m,
+                      firmas: { ...m.firmas, dtVisitante },
+                    }))
+                  }
+                />
+                <SignaturePad
+                  label="Firma Árbitro"
+                  accentClass="text-emerald-400"
+                  value={currentMatch.firmas.arbitro}
+                  onChange={(arbitro) =>
+                    updateCurrentMatch((m) => ({
+                      ...m,
+                      firmas: { ...m.firmas, arbitro },
+                    }))
+                  }
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 2: Local */}
+        {currentMatch && activeTab === 'local' && (
+          <TeamRosterTab
+            side="local"
+            team={currentMatch.local}
+            mediaItems={mediaItems}
+            onChangeTeam={(local: TeamSheet) => updateCurrentMatch((m) => ({ ...m, local }))}
+            onSaveMediaThumbnail={handleSaveMediaThumbnail}
+            onDeleteMedia={handleDeleteMedia}
+            onNotify={showToast}
+          />
+        )}
+
+        {/* Tab 3: Visitante */}
+        {currentMatch && activeTab === 'visitante' && (
+          <TeamRosterTab
+            side="visitante"
+            team={currentMatch.visitante}
+            mediaItems={mediaItems}
+            onChangeTeam={(visitante: TeamSheet) => updateCurrentMatch((m) => ({ ...m, visitante }))}
+            onSaveMediaThumbnail={handleSaveMediaThumbnail}
+            onDeleteMedia={handleDeleteMedia}
+            onNotify={showToast}
+          />
+        )}
+
+        {/* Tab 4: Estadísticas */}
+        {currentMatch && activeTab === 'estadisticas' && (
+          <StatsTab
+            match={currentMatch}
+            onAdjustStat={(key: StatKey, field, delta) =>
+              updateCurrentMatch((m) => ({
+                ...m,
+                stats: {
+                  ...m.stats,
+                  [key]: {
+                    ...m.stats[key],
+                    [field]: Math.max(0, (m.stats[key][field] || 0) + delta),
+                  },
+                },
+              }))
+            }
+            onUpdatePossessionSlider={(period, value) =>
+              updateCurrentMatch((m) => ({
+                ...m,
+                posesion: {
+                  ...m.posesion,
+                  local1T: period === '1T' ? value : m.posesion.local1T,
+                  local2T: period === '2T' ? value : m.posesion.local2T,
+                },
+              }))
+            }
+            onSetPossessionOwner={setPossessionOwner}
+          />
+        )}
+
+        {/* Tab 5: Incidencias */}
+        {currentMatch && activeTab === 'incidencias' && (
+          <EventsTab
+            match={currentMatch}
+            onAddGoal={(team, minuto, jugador) => {
+              updateCurrentMatch((m) => ({
+                ...m,
+                golesEventos: [
+                  ...m.golesEventos,
+                  { id: `g_${Date.now()}`, team, minuto, jugador },
+                ],
+              }));
+              showToast('Gol agregado a la planilla.', 'success');
+            }}
+            onRemoveGoal={(id) =>
+              updateCurrentMatch((m) => ({
+                ...m,
+                golesEventos: m.golesEventos.filter((g) => g.id !== id),
+              }))
+            }
+            onAddSub={(team, minuto, sale, entra) => {
+              updateCurrentMatch((m) => ({
+                ...m,
+                cambiosEventos: [
+                  ...m.cambiosEventos,
+                  { id: `s_${Date.now()}`, team, minuto, sale, entra },
+                ],
+              }));
+              showToast('Sustitución registrada en planilla.', 'success');
+            }}
+            onRemoveSub={(id) =>
+              updateCurrentMatch((m) => ({
+                ...m,
+                cambiosEventos: m.cambiosEventos.filter((s) => s.id !== id),
+              }))
+            }
+            onNotify={showToast}
+          />
+        )}
+
+        {/* Tab 6: Planilla Oficial */}
+        {currentMatch && activeTab === 'planilla' && <OfficialSheetTab match={currentMatch} />}
+      </main>
+
+      {/* Mobile Bottom Tab Bar (64px height) */}
+      <nav
+        aria-label="Navegación móvil"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 no-print"
+      >
+        <div className="h-full grid grid-cols-6">
+          {navItems.map((item) => {
+            const active = activeTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setActiveTab(item.key)}
+                className={`flex flex-col items-center justify-center gap-1 border-t-2 transition-colors ${
+                  active
+                    ? 'text-emerald-400 border-emerald-400 bg-slate-900/60'
+                    : 'text-slate-400 border-transparent hover:text-slate-200'
+                }`}
+              >
+                {item.icon}
+                <span className="text-[10px] font-semibold">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+}

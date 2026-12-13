@@ -1,0 +1,104 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated coach profile with private account metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "defaultRoomCode": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "defaultRoomCode", "createdAt", "updatedAt"]
+    },
+    "MatchSheet": {
+      "title": "MatchSheet",
+      "description": "Complete soccer match sheet, tactical lineups, live stats, clock, events, and signatures.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomCode": { "type": "string", "maxLength": 64 },
+        "fecha": { "type": "string", "maxLength": 20 },
+        "hora": { "type": "string", "maxLength": 10 },
+        "cancha": { "type": "string", "maxLength": 120 },
+        "categoria": { "type": "string", "maxLength": 60 },
+        "torneo": { "type": "string", "maxLength": 120 },
+        "arbitro": { "type": "string", "maxLength": 120 },
+        "autoCalcGoals": { "type": "boolean" },
+        "manualScoreLocal": { "type": "integer" },
+        "manualScoreVisit": { "type": "integer" },
+        "local": { "type": "object" },
+        "visitante": { "type": "object" },
+        "stats": { "type": "object" },
+        "posesion": { "type": "object" },
+        "reloj": { "type": "object" },
+        "golesEventos": { "type": "array" },
+        "cambiosEventos": { "type": "array" },
+        "observaciones": { "type": "string", "maxLength": 2000 },
+        "firmas": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "roomCode",
+        "fecha",
+        "hora",
+        "cancha",
+        "categoria",
+        "torneo",
+        "arbitro",
+        "autoCalcGoals",
+        "manualScoreLocal",
+        "manualScoreVisit",
+        "local",
+        "visitante",
+        "stats",
+        "posesion",
+        "reloj",
+        "golesEventos",
+        "cambiosEventos",
+        "observaciones",
+        "firmas",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchMedia": {
+      "title": "MatchMedia",
+      "description": "Compressed roster scan thumbnail and metadata attached to a match.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "side": { "type": "string", "enum": ["local", "visitante"] },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "mimeType": { "type": "string", "maxLength": 64 },
+        "dataUrl": { "type": "string", "maxLength": 250000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "matchId", "side", "fileName", "mimeType", "dataUrl", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private coach profile document keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchSheet" },
+      "description": "Real-time synced match sheets owned by the coach."
+    },
+    "/users/{userId}/matches/{matchId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MatchMedia" },
+      "description": "Compressed roster scan images and media metadata for a match."
+    }
+  }
+}

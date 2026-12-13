@@ -1,0 +1,2625 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>DataPro - Analytics Coach | Copa Ciudad Pereira</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet">
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <!-- Firebase SDK Compat (Funciona en file:// y en cualquier servidor web sin bloqueo CORS) -->
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        pitch: { 800: '#14532d', 700: '#15803d', 600: '#16a34a' },
+                        brand: { copper: '#e2a38b', gold: '#f59e0b', slate: '#0f172a', card: '#1e293b' }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        * {
+            -webkit-tap-highlight-color: transparent;
+            box-sizing: border-box;
+        }
+        body {
+            background-color: #090d16;
+            color: #f8fafc;
+            overflow-x: hidden;
+            user-select: none;
+        }
+        input, textarea, select {
+            user-select: text;
+        }
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        .soccer-pitch {
+            background: repeating-linear-gradient(
+                0deg,
+                #166534,
+                #166534 28px,
+                #15803d 28px,
+                #15803d 56px
+            );
+            border: 2px solid rgba(255, 255, 255, 0.85);
+            position: relative;
+            box-shadow: inset 0 0 30px rgba(0, 0, 0, 0.45);
+        }
+        @media print {
+            body * { visibility: hidden; }
+            #official-sheet-print-area, #official-sheet-print-area * { visibility: visible; }
+            #official-sheet-print-area {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                background: white !important;
+                color: black !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                box-shadow: none !important;
+            }
+            .no-print { display: none !important; }
+            @page { size: letter portrait; margin: 6mm; }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col pb-20">
+
+    <!-- Notificación Toast Flotante -->
+    <div id="toast-container" class="fixed top-16 left-1/2 transform -translate-x-1/2 z-50 pointer-events-none transition-all duration-300 opacity-0 translate-y-[-10px] w-[92%] max-w-md">
+        <div id="toast-box" class="bg-slate-800 border border-slate-600 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 text-sm font-semibold">
+            <i id="toast-icon" class="fa-solid fa-circle-check text-emerald-400 text-lg"></i>
+            <span id="toast-msg">Guardado localmente</span>
+        </div>
+    </div>
+
+    <!-- Modal Configuración Cloud & API Key -->
+    <div id="settings-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div class="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950">
+                <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-gear text-emerald-400"></i>
+                    <h2 class="font-bold text-base text-white">Conexión Nube y Lectura IA</h2>
+                </div>
+                <button type="button" onclick="toggleSettingsModal(false)" class="w-9 h-9 rounded-full bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            
+            <div class="p-4 overflow-y-auto space-y-4 text-xs">
+                <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                    <label class="font-bold text-emerald-400 uppercase block">1. API Key de Google Gemini (Para leer fotos)</label>
+                    <p class="text-slate-400 text-[11px]">Necesaria para escanear planillas desde la cámara o fototeca.</p>
+                    <input type="password" id="cfg-gemini-key" placeholder="AIzaSy..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono">
+                </div>
+
+                <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                    <label class="font-bold text-sky-400 uppercase block">2. Configuración Firebase (Sincronización Web)</label>
+                    <p class="text-slate-400 text-[11px]">Pega el objeto JSON de tu proyecto Firebase para sincronizar entre celular y PC.</p>
+                    <textarea id="cfg-firebase-json" rows="5" placeholder='{"apiKey": "...", "authDomain": "...", "projectId": "..."}' class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white font-mono text-[11px]"></textarea>
+                </div>
+
+                <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                    <label class="font-bold text-amber-400 uppercase block">3. Código de Sala (Mismo en Local y Web)</label>
+                    <p class="text-slate-400 text-[11px]">Usa el mismo código en el celular y en la web para ver los mismos partidos.</p>
+                    <input type="text" id="cfg-sync-room" placeholder="Ej. copa-pereira-2026" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono">
+                </div>
+            </div>
+
+            <div class="p-4 border-t border-slate-800 bg-slate-950 flex justify-end gap-2">
+                <button type="button" onclick="toggleSettingsModal(false)" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold text-xs">Cancelar</button>
+                <button type="button" onclick="saveAppSettings()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5">
+                    <i class="fa-solid fa-floppy-disk"></i> Guardar y Conectar
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Gestor de Partidos -->
+    <div id="matches-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+            <div class="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950">
+                <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-folder-open text-amber-400"></i>
+                    <h2 class="font-bold text-lg text-white">Gestor de Planillas</h2>
+                </div>
+                <button type="button" onclick="toggleMatchesModal(false)" class="w-9 h-9 rounded-full bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            
+            <div class="p-4 bg-slate-900/90 border-b border-slate-800 grid grid-cols-3 gap-2">
+                <button type="button" onclick="createNewMatch()" class="bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold py-2.5 px-2 rounded-xl flex items-center justify-center gap-1.5 text-xs shadow-lg transition">
+                    <i class="fa-solid fa-plus"></i> Nuevo
+                </button>
+                <button type="button" onclick="exportCurrentMatchJSON()" class="bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 font-semibold py-2.5 px-2 rounded-xl flex items-center justify-center gap-1.5 text-xs border border-slate-700 transition">
+                    <i class="fa-solid fa-file-export text-amber-400"></i> Exportar
+                </button>
+                <button type="button" onclick="document.getElementById('import-json-input').click()" class="bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 font-semibold py-2.5 px-2 rounded-xl flex items-center justify-center gap-1.5 text-xs border border-slate-700 transition">
+                    <i class="fa-solid fa-file-import text-sky-400"></i> Importar
+                </button>
+                <input type="file" id="import-json-input" accept=".json,application/json" onchange="importMatchJSON(event)" class="hidden">
+            </div>
+
+            <div id="saved-matches-list" class="p-4 overflow-y-auto space-y-2.5 flex-1"></div>
+        </div>
+    </div>
+
+    <!-- Modal Confirmación Personalizado -->
+    <div id="confirm-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-sm p-5 shadow-2xl">
+            <h3 id="confirm-title" class="text-lg font-bold text-white mb-2">Confirmar acción</h3>
+            <p id="confirm-message" class="text-slate-300 text-sm mb-5">¿Estás seguro de realizar esta acción?</p>
+            <div class="flex gap-3 justify-end">
+                <button type="button" id="confirm-cancel-btn" class="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-300 font-semibold text-sm">Cancelar</button>
+                <button type="button" id="confirm-ok-btn" class="px-4 py-2.5 rounded-xl bg-rose-600 text-white font-bold text-sm">Confirmar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- BARRA SUPERIOR FIJA -->
+    <header class="sticky top-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 shadow-lg no-print">
+        <div class="max-w-4xl mx-auto px-3 py-2.5 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500/20 to-orange-600/20 border border-amber-500/40 flex items-center justify-center shrink-0">
+                    <svg class="w-7 h-7 text-amber-400" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3">
+                        <circle cx="32" cy="18" r="10"/>
+                        <path d="M27 16l4 4 7-7" stroke-linecap="round"/>
+                        <path d="M14 52c0-10 8-16 18-16s18 6 18 16" stroke-linecap="round"/>
+                        <path d="M10 46l10-10 6 6 10-10" stroke="#10b981" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        <circle cx="48" cy="44" r="8" fill="#0f172a" stroke="#f59e0b" stroke-width="2.5"/>
+                    </svg>
+                </div>
+                <div class="truncate">
+                    <div class="flex items-center gap-1.5">
+                        <h1 class="font-black text-base sm:text-lg tracking-tight text-white truncate">DataPro</h1>
+                        <span class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Analytics Coach</span>
+                    </div>
+                    <p id="header-match-subtitle" class="text-[11px] text-slate-400 truncate">COPA CIUDAD PEREIRA</p>
+                </div>
+            </div>
+
+            <!-- Controles de Sincronización, Configuración y Gestor -->
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" onclick="manualSyncNow()" id="sync-status-btn" title="Toca para sincronizar ahora" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 active:scale-95 transition">
+                    <span id="sync-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+                    <div class="text-left leading-tight">
+                        <div id="sync-label" class="text-[10px] font-bold text-amber-300">Solo Local</div>
+                        <div id="sync-sublabel" class="text-[9px] text-slate-400">Configura Nube</div>
+                    </div>
+                    <i id="sync-spin-icon" class="fa-solid fa-rotate text-xs text-slate-400 ml-0.5"></i>
+                </button>
+
+                <button type="button" onclick="toggleSettingsModal(true)" title="Configurar API Key y Firebase" class="w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center active:scale-95 transition">
+                    <i class="fa-solid fa-gear"></i>
+                </button>
+
+                <button type="button" onclick="toggleMatchesModal(true)" class="h-10 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white flex items-center gap-1.5 text-xs font-bold active:scale-95 transition">
+                    <i class="fa-solid fa-folder-open text-amber-400"></i>
+                    <span class="hidden sm:inline">Partidos</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Mini Marcador Persistente -->
+        <div class="bg-slate-900/90 border-t border-slate-800/80 px-3 py-1.5">
+            <div class="max-w-4xl mx-auto flex items-center justify-between text-xs font-bold">
+                <div class="flex items-center gap-2 truncate w-[38%]">
+                    <span class="w-2 h-2 rounded-full bg-sky-400 shrink-0"></span>
+                    <span id="mini-local-name" class="truncate text-slate-200">EQUIPO LOCAL</span>
+                </div>
+                <div class="flex items-center gap-2 bg-slate-950 px-3 py-0.5 rounded-lg border border-slate-700 font-mono text-sm">
+                    <span id="mini-local-score" class="text-sky-400 font-black">0</span>
+                    <span class="text-slate-500">-</span>
+                    <span id="mini-visit-score" class="text-amber-400 font-black">0</span>
+                </div>
+                <div class="flex items-center justify-end gap-2 truncate w-[38%]">
+                    <span id="mini-visit-name" class="truncate text-slate-200 text-right">EQUIPO VISITANTE</span>
+                    <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- BARRA COMPACTA DE CRONÓMETRO Y POSESIÓN EN VIVO -->
+        <div class="bg-slate-950 border-t border-slate-800 px-3 py-2">
+            <div class="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+                <div class="flex items-center justify-between sm:justify-start w-full sm:w-auto gap-2">
+                    <div class="flex bg-slate-900 p-0.5 rounded-lg border border-slate-700 text-[10px] font-black">
+                        <button type="button" onclick="setClockPeriod('1T')" id="clk-period-1T" class="px-2 py-1 rounded bg-emerald-600 text-white transition">1T</button>
+                        <button type="button" onclick="setClockPeriod('2T')" id="clk-period-2T" class="px-2 py-1 rounded text-slate-400 transition">2T</button>
+                        <button type="button" onclick="setClockPeriod('ADICIONAL')" id="clk-period-ADICIONAL" class="px-2 py-1 rounded text-slate-400 transition">+ADIC</button>
+                    </div>
+
+                    <div id="added-time-wrapper" class="flex items-center gap-1 bg-slate-900 border border-amber-500/40 rounded-lg px-1.5 py-0.5">
+                        <span class="text-[9px] font-bold text-amber-400">ADIC:</span>
+                        <select id="added-minutes-select" onchange="updateAddedMinutes(this.value)" class="bg-transparent text-amber-300 font-mono font-black text-[11px] focus:outline-none">
+                            <option value="0" class="bg-slate-900">+0'</option>
+                            <option value="1" class="bg-slate-900">+1'</option>
+                            <option value="2" class="bg-slate-900">+2'</option>
+                            <option value="3" class="bg-slate-900">+3'</option>
+                            <option value="4" class="bg-slate-900">+4'</option>
+                            <option value="5" class="bg-slate-900">+5'</option>
+                            <option value="6" class="bg-slate-900">+6'</option>
+                            <option value="7" class="bg-slate-900">+7'</option>
+                            <option value="8" class="bg-slate-900">+8'</option>
+                        </select>
+                    </div>
+
+                    <div class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 px-2.5 py-1 rounded-lg">
+                        <span id="clock-display" class="font-mono text-base font-black text-emerald-400 tracking-wider">00:00</span>
+                        <span id="clock-badge-extra" class="hidden font-mono text-[10px] font-black text-amber-400">+0'</span>
+                    </div>
+
+                    <div class="flex items-center gap-1">
+                        <button type="button" onclick="toggleClock()" id="clock-play-btn" class="w-8 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white flex items-center justify-center shadow transition" title="Iniciar / Pausar">
+                            <i id="clock-play-icon" class="fa-solid fa-play text-xs"></i>
+                        </button>
+                        <button type="button" onclick="resetCurrentPeriodClock()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 flex items-center justify-center border border-slate-700 transition" title="Reiniciar periodo">
+                            <i class="fa-solid fa-rotate-left text-xs"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between w-full sm:w-auto gap-1.5 bg-slate-900/90 p-1 rounded-xl border border-slate-800">
+                    <button type="button" onclick="setPossessionOwner('local')" id="pos-btn-local" class="flex-1 sm:flex-initial px-2.5 py-1 rounded-lg text-[10px] font-black flex items-center justify-center gap-1 bg-slate-800 text-sky-400 border border-slate-700 transition">
+                        <i class="fa-solid fa-futbol"></i>
+                        <span>LOC</span>
+                        <span id="live-pos-local-pct" class="font-mono">50%</span>
+                    </button>
+
+                    <button type="button" onclick="setPossessionOwner('neutral')" id="pos-btn-neutral" class="px-2 py-1 rounded-lg text-[10px] font-bold bg-slate-700 text-white transition" title="Balón detenido">
+                        <i class="fa-solid fa-pause"></i>
+                    </button>
+
+                    <button type="button" onclick="setPossessionOwner('visitante')" id="pos-btn-visitante" class="flex-1 sm:flex-initial px-2.5 py-1 rounded-lg text-[10px] font-black flex items-center justify-center gap-1 bg-slate-800 text-amber-400 border border-slate-700 transition">
+                        <span id="live-pos-visit-pct" class="font-mono">50%</span>
+                        <span>VIS</span>
+                        <i class="fa-solid fa-futbol"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- CONTENIDO PRINCIPAL POR PESTAÑAS -->
+    <main class="flex-1 max-w-4xl w-full mx-auto px-3 pt-3 pb-6">
+
+        <!-- PESTAÑA 1: DATOS Y MARCADOR -->
+        <section id="tab-datos" class="tab-content space-y-4">
+            <div class="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 border border-slate-700/80 rounded-2xl p-4 shadow-xl">
+                <div class="flex items-center justify-between mb-3">
+                    <span class="text-xs font-extrabold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                        <i class="fa-solid fa-trophy"></i> Marcador Oficial
+                    </span>
+                    <label class="flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
+                        <input type="checkbox" id="auto-calc-goals" checked onchange="toggleAutoGoals(this.checked)" class="rounded bg-slate-800 border-slate-600 text-emerald-500 focus:ring-0">
+                        <span>Auto-calcular por 1T/2T</span>
+                    </label>
+                </div>
+
+                <div class="grid grid-cols-3 items-center gap-2 text-center">
+                    <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+                        <div class="text-[11px] font-bold text-sky-400 uppercase mb-1">LOCAL</div>
+                        <div id="score-card-local-name" class="text-xs font-semibold text-slate-300 truncate mb-2">Equipo Local</div>
+                        <div class="flex items-center justify-center gap-2">
+                            <button type="button" onclick="adjustMainScore('local', -1)" class="w-9 h-9 rounded-lg bg-slate-800 active:bg-slate-700 text-slate-300 font-bold text-lg">-</button>
+                            <span id="main-local-score" class="font-mono text-3xl font-black text-white w-9">0</span>
+                            <button type="button" onclick="adjustMainScore('local', 1)" class="w-9 h-9 rounded-lg bg-sky-600 active:bg-sky-500 text-white font-bold text-lg">+</button>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col items-center justify-center">
+                        <span class="text-xs font-black text-slate-500 bg-slate-800/80 px-2.5 py-1 rounded-full mb-2">VS</span>
+                        <span id="badge-categoria-display" class="text-[11px] font-bold text-emerald-400 bg-emerald-950/80 border border-emerald-800/60 px-2 py-0.5 rounded-md">ÚNICA</span>
+                    </div>
+
+                    <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+                        <div class="text-[11px] font-bold text-amber-400 uppercase mb-1">VISITANTE</div>
+                        <div id="score-card-visit-name" class="text-xs font-semibold text-slate-300 truncate mb-2">Equipo Visitante</div>
+                        <div class="flex items-center justify-center gap-2">
+                            <button type="button" onclick="adjustMainScore('visitante', -1)" class="w-9 h-9 rounded-lg bg-slate-800 active:bg-slate-700 text-slate-300 font-bold text-lg">-</button>
+                            <span id="main-visit-score" class="font-mono text-3xl font-black text-white w-9">0</span>
+                            <button type="button" onclick="adjustMainScore('visitante', 1)" class="w-9 h-9 rounded-lg bg-amber-600 active:bg-amber-500 text-white font-bold text-lg">+</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 shadow-lg">
+                <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-300 flex items-center gap-2 border-b border-slate-800 pb-2">
+                    <i class="fa-solid fa-clipboard-list text-emerald-400"></i> Datos del Encuentro
+                </h2>
+
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-400 uppercase mb-1">Fecha</label>
+                        <input type="date" id="field-fecha" onchange="updateMatchField('fecha', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-400 uppercase mb-1">Hora</label>
+                        <input type="time" id="field-hora" onchange="updateMatchField('hora', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none">
+                    </div>
+                    <div class="col-span-2 sm:col-span-1">
+                        <label class="block text-[11px] font-bold text-slate-400 uppercase mb-1">Cancha</label>
+                        <input type="text" id="field-cancha" placeholder="Ej. Estadio Hernán Ramírez / Mora Mora" oninput="updateMatchField('cancha', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-400 uppercase mb-1">Categoría</label>
+                        <input type="text" id="field-categoria" placeholder="Ej. Mayores / Sub-20" oninput="updateMatchField('categoria', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-400 uppercase mb-1">Torneo</label>
+                        <input type="text" id="field-torneo" value="COPA CIUDAD PEREIRA" oninput="updateMatchField('torneo', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-amber-300 font-semibold focus:border-emerald-500 focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-400 uppercase mb-1">Árbitro Central</label>
+                        <input type="text" id="field-arbitro" placeholder="Nombre del árbitro" oninput="updateMatchField('arbitro', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none">
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2 shadow-lg">
+                <label class="text-sm font-extrabold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+                    <i class="fa-solid fa-comment-dots text-amber-400"></i> Observaciones del Partido
+                </label>
+                <textarea id="field-observaciones" rows="3" placeholder="Novedades disciplinarias, estado del terreno, tiempo de reposición..." oninput="updateMatchField('observaciones', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-sm text-white focus:border-emerald-500 focus:outline-none"></textarea>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4 shadow-lg">
+                <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+                        <i class="fa-solid fa-signature text-sky-400"></i> Firmas Digitales (Táctil)
+                    </h2>
+                    <span class="text-[11px] text-slate-400">Firme con el dedo en cada recuadro</span>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                        <div class="flex justify-between items-center mb-1.5">
+                            <span class="text-xs font-bold text-sky-400">FIRMA DT LOCAL</span>
+                            <button type="button" onclick="clearSignature('dtLocal')" class="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded-lg">Limpiar</button>
+                        </div>
+                        <div class="w-full h-28 bg-white rounded-lg overflow-hidden relative border border-slate-600">
+                            <canvas id="sig-dtLocal" class="w-full h-full touch-none cursor-crosshair"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                        <div class="flex justify-between items-center mb-1.5">
+                            <span class="text-xs font-bold text-amber-400">FIRMA DT VISITANTE</span>
+                            <button type="button" onclick="clearSignature('dtVisitante')" class="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded-lg">Limpiar</button>
+                        </div>
+                        <div class="w-full h-28 bg-white rounded-lg overflow-hidden relative border border-slate-600">
+                            <canvas id="sig-dtVisitante" class="w-full h-full touch-none cursor-crosshair"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                        <div class="flex justify-between items-center mb-1.5">
+                            <span class="text-xs font-bold text-emerald-400">FIRMA ÁRBITRO</span>
+                            <button type="button" onclick="clearSignature('arbitro')" class="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded-lg">Limpiar</button>
+                        </div>
+                        <div class="w-full h-28 bg-white rounded-lg overflow-hidden relative border border-slate-600">
+                            <canvas id="sig-arbitro" class="w-full h-full touch-none cursor-crosshair"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- PESTAÑA 2: EQUIPO LOCAL -->
+        <section id="tab-local" class="tab-content hidden space-y-4">
+            <div id="team-container-local"></div>
+        </section>
+
+        <!-- PESTAÑA 3: EQUIPO VISITANTE -->
+        <section id="tab-visitante" class="tab-content hidden space-y-4">
+            <div id="team-container-visitante"></div>
+        </section>
+
+        <!-- PESTAÑA 4: ESTADÍSTICAS -->
+        <section id="tab-estadisticas" class="tab-content hidden space-y-4">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4 shadow-xl">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3 mb-3">
+                    <div>
+                        <h2 class="text-sm font-extrabold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                            <i class="fa-solid fa-chart-simple"></i> Estadísticas del Partido
+                        </h2>
+                        <p class="text-[11px] text-slate-400">
+                            <span id="stats-header-local" class="text-sky-400 font-bold">LOCAL</span> vs <span id="stats-header-visit" class="text-amber-400 font-bold">VISITANTE</span>
+                        </p>
+                    </div>
+                    <div class="flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-[11px] font-black">
+                        <button type="button" onclick="setActivePeriodFilter('all')" id="period-btn-all" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white">TODO</button>
+                        <button type="button" onclick="setActivePeriodFilter('1T')" id="period-btn-1T" class="px-2.5 py-1.5 rounded-lg text-slate-400">1T</button>
+                        <button type="button" onclick="setActivePeriodFilter('2T')" id="period-btn-2T" class="px-2.5 py-1.5 rounded-lg text-slate-400">2T</button>
+                    </div>
+                </div>
+
+                <div id="stats-rows-container" class="space-y-2.5"></div>
+
+                <div class="mt-5 bg-slate-950 border border-slate-800 rounded-2xl p-3.5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-xs font-extrabold uppercase tracking-wider text-emerald-400">
+                            <i class="fa-solid fa-percent mr-1"></i> Posesión de Balón (%)
+                        </span>
+                        <span id="possession-seconds-readout" class="text-[10px] font-mono text-slate-400">Tiempo posesión: 0s vs 0s</span>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-2">
+                        <button type="button" onclick="setPossessionOwner('local')" id="stats-pos-btn-local" class="py-2.5 px-2 rounded-xl bg-slate-900 border border-slate-700 text-sky-400 font-black text-xs flex flex-col items-center gap-1 active:scale-95 transition">
+                            <span><i class="fa-solid fa-futbol mr-1"></i> LOCAL</span>
+                            <span class="text-[10px] font-normal text-slate-400">Tocar al recuperar</span>
+                        </button>
+                        <button type="button" onclick="setPossessionOwner('neutral')" id="stats-pos-btn-neutral" class="py-2.5 px-2 rounded-xl bg-slate-800 border border-slate-600 text-slate-200 font-bold text-xs flex flex-col items-center justify-center gap-1 active:scale-95 transition">
+                            <span><i class="fa-solid fa-pause mr-1"></i> DETENIDO</span>
+                            <span class="text-[10px] font-normal text-slate-400">Falta / Saque</span>
+                        </button>
+                        <button type="button" onclick="setPossessionOwner('visitante')" id="stats-pos-btn-visitante" class="py-2.5 px-2 rounded-xl bg-slate-900 border border-slate-700 text-amber-400 font-black text-xs flex flex-col items-center gap-1 active:scale-95 transition">
+                            <span><i class="fa-solid fa-futbol mr-1"></i> VISITANTE</span>
+                            <span class="text-[10px] font-normal text-slate-400">Tocar al recuperar</span>
+                        </button>
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs font-bold mb-1">
+                            <span class="text-sky-400">Local 1T: <span id="pos-1t-local-val">50</span>%</span>
+                            <span class="text-slate-400">PRIMER TIEMPO (Manual o Vivo)</span>
+                            <span class="text-amber-400">Visitante 1T: <span id="pos-1t-visit-val">50</span>%</span>
+                        </div>
+                        <input type="range" min="0" max="100" value="50" id="slider-pos-1t" oninput="updatePossession('1T', this.value)" class="w-full accent-emerald-500 h-2 bg-slate-800 rounded-lg cursor-pointer">
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs font-bold mb-1">
+                            <span class="text-sky-400">Local 2T: <span id="pos-2t-local-val">50</span>%</span>
+                            <span class="text-slate-400">SEGUNDO TIEMPO (Manual o Vivo)</span>
+                            <span class="text-amber-400">Visitante 2T: <span id="pos-2t-visit-val">50</span>%</span>
+                        </div>
+                        <input type="range" min="0" max="100" value="50" id="slider-pos-2t" oninput="updatePossession('2T', this.value)" class="w-full accent-emerald-500 h-2 bg-slate-800 rounded-lg cursor-pointer">
+                    </div>
+
+                    <div class="pt-2 border-t border-slate-800">
+                        <div class="flex justify-between text-xs font-black mb-1.5">
+                            <span class="text-sky-400">TOTAL LOCAL: <span id="pos-tot-local-val">50</span>%</span>
+                            <span class="text-amber-400">TOTAL VISITANTE: <span id="pos-tot-visit-val">50</span>%</span>
+                        </div>
+                        <div class="w-full h-3.5 bg-amber-500 rounded-full overflow-hidden flex">
+                            <div id="pos-bar-local" class="bg-sky-500 h-full transition-all duration-200" style="width: 50%"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- PESTAÑA 5: INCIDENCIAS -->
+        <section id="tab-incidencias" class="tab-content hidden space-y-4">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg space-y-3">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-extrabold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
+                        <i class="fa-solid fa-futbol"></i> Goles - Minuto / Jugador
+                    </h2>
+                    <button type="button" onclick="fillCurrentMinuteTo('goal-minute-input')" class="text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 px-2 py-1 rounded-lg">
+                        <i class="fa-solid fa-clock mr-1"></i> Usar Minuto Reloj (<span class="live-minute-tag">0'</span>)
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-12 gap-2 bg-slate-950 p-3 rounded-xl border border-slate-800">
+                    <select id="goal-team-select" class="col-span-4 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2.5 text-xs font-bold text-white">
+                        <option value="local">Local</option>
+                        <option value="visitante">Visitante</option>
+                    </select>
+                    <input type="text" id="goal-minute-input" placeholder="Min'" class="col-span-3 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2.5 text-xs font-mono text-white text-center">
+                    <input type="text" id="goal-player-input" placeholder="# y Nombre Jugador" class="col-span-5 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2.5 text-xs text-white">
+                    <button type="button" onclick="addGoalEvent()" class="col-span-12 mt-1 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 shadow">
+                        <i class="fa-solid fa-plus"></i> Registrar Gol en Planilla
+                    </button>
+                </div>
+
+                <div id="goals-events-list" class="space-y-2"></div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg space-y-3">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-extrabold uppercase tracking-wider text-sky-400 flex items-center gap-2">
+                        <i class="fa-solid fa-right-left"></i> Cambios - Minuto / Sale / Entra
+                    </h2>
+                    <button type="button" onclick="fillCurrentMinuteTo('sub-minute-input')" class="text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 px-2 py-1 rounded-lg">
+                        <i class="fa-solid fa-clock mr-1"></i> Usar Minuto Reloj (<span class="live-minute-tag">0'</span>)
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-12 gap-2 bg-slate-950 p-3 rounded-xl border border-slate-800">
+                    <select id="sub-team-select" class="col-span-6 sm:col-span-3 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2.5 text-xs font-bold text-white">
+                        <option value="local">Local</option>
+                        <option value="visitante">Visitante</option>
+                    </select>
+                    <input type="text" id="sub-minute-input" placeholder="Min'" class="col-span-6 sm:col-span-2 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2.5 text-xs font-mono text-white text-center">
+                    <input type="text" id="sub-out-input" placeholder="Sale (# / Nombre)" class="col-span-6 sm:col-span-3 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2.5 text-xs text-rose-300">
+                    <input type="text" id="sub-in-input" placeholder="Entra (# / Nombre)" class="col-span-6 sm:col-span-4 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2.5 text-xs text-emerald-300">
+                    <button type="button" onclick="addSubEvent()" class="col-span-12 mt-1 bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 shadow">
+                        <i class="fa-solid fa-plus"></i> Registrar Sustitución
+                    </button>
+                </div>
+
+                <div id="subs-events-list" class="space-y-2"></div>
+            </div>
+        </section>
+
+        <!-- PESTAÑA 6: PLANILLA OFICIAL -->
+        <section id="tab-planilla" class="tab-content hidden space-y-4">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 no-print">
+                <div>
+                    <h2 class="text-sm font-extrabold text-white">Vista Previa Planilla Oficial</h2>
+                    <p class="text-xs text-slate-400">Formato listo para imprimir o guardar como PDF oficial.</p>
+                </div>
+                <button type="button" onclick="window.print()" class="bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-black px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow-lg">
+                    <i class="fa-solid fa-print"></i> Imprimir / Guardar PDF
+                </button>
+            </div>
+
+            <div class="overflow-x-auto pb-4">
+                <div id="official-sheet-print-area" class="bg-white text-black p-4 rounded-lg shadow-2xl min-w-[780px] max-w-[850px] mx-auto border border-gray-400 font-sans text-[11px] leading-tight"></div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- BARRA INFERIOR DE NAVEGACIÓN -->
+    <nav class="fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 no-print">
+        <div class="max-w-4xl mx-auto grid grid-cols-6 h-16">
+            <button type="button" onclick="switchTab('datos')" id="nav-btn-datos" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-emerald-400 border-t-2 border-emerald-400 bg-slate-900/60">
+                <i class="fa-solid fa-clipboard-check text-base"></i>
+                <span class="text-[10px] font-bold">Datos</span>
+            </button>
+            <button type="button" onclick="switchTab('local')" id="nav-btn-local" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 border-t-2 border-transparent">
+                <i class="fa-solid fa-shield-halved text-base"></i>
+                <span class="text-[10px] font-bold">Local</span>
+            </button>
+            <button type="button" onclick="switchTab('visitante')" id="nav-btn-visitante" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 border-t-2 border-transparent">
+                <i class="fa-solid fa-shirt text-base"></i>
+                <span class="text-[10px] font-bold">Visitante</span>
+            </button>
+            <button type="button" onclick="switchTab('estadisticas')" id="nav-btn-estadisticas" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 border-t-2 border-transparent">
+                <i class="fa-solid fa-chart-simple text-base"></i>
+                <span class="text-[10px] font-bold">Stats</span>
+            </button>
+            <button type="button" onclick="switchTab('incidencias')" id="nav-btn-incidencias" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 border-t-2 border-transparent">
+                <i class="fa-solid fa-stopwatch text-base"></i>
+                <span class="text-[10px] font-bold">Eventos</span>
+            </button>
+            <button type="button" onclick="switchTab('planilla')" id="nav-btn-planilla" class="nav-tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 border-t-2 border-transparent">
+                <i class="fa-solid fa-file-lines text-base"></i>
+                <span class="text-[10px] font-bold">Planilla</span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- SCRIPT ESTÁNDAR (SIN type="module" PARA EVITAR BLOQUEOS CORS EN LOCAL) -->
+    <script>
+        // =========================================================================
+        // 1. CONFIGURACIÓN DINÁMICA
+        // =========================================================================
+        const STORAGE_KEY_SETTINGS = 'datapro_ccp_settings_v1';
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'datapro-analytics-coach';
+
+        let appSettings = {
+            geminiApiKey: '',
+            firebaseConfigJson: '',
+            syncRoom: 'default-room'
+        };
+
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let firebaseReady = false;
+        let unsubscribeCloud = null;
+
+        function loadAppSettings() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
+                if (raw) {
+                    appSettings = Object.assign({}, appSettings, JSON.parse(raw));
+                }
+            } catch (e) {
+                console.warn("No se pudieron cargar ajustes:", e);
+            }
+        }
+
+        function toggleSettingsModal(show) {
+            const modal = document.getElementById('settings-modal');
+            if (!modal) return;
+            if (show) {
+                document.getElementById('cfg-gemini-key').value = appSettings.geminiApiKey || '';
+                document.getElementById('cfg-firebase-json').value = appSettings.firebaseConfigJson || '';
+                document.getElementById('cfg-sync-room').value = appSettings.syncRoom || 'default-room';
+                modal.classList.remove('hidden');
+            } else {
+                modal.classList.add('hidden');
+            }
+        }
+
+        async function saveAppSettings() {
+            appSettings.geminiApiKey = document.getElementById('cfg-gemini-key').value.trim();
+            appSettings.firebaseConfigJson = document.getElementById('cfg-firebase-json').value.trim();
+            appSettings.syncRoom = document.getElementById('cfg-sync-room').value.trim() || 'default-room';
+            localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(appSettings));
+            toggleSettingsModal(false);
+            showToast('Configuración guardada. Conectando...', 'success');
+            await initFirebaseBackend();
+            Object.keys(matchesMap).forEach(function(id) { pendingSyncIds.add(id); });
+            persistLocalOnly();
+            processSyncQueue();
+        }
+
+        async function initFirebaseBackend() {
+            try {
+                if (typeof firebase === 'undefined') {
+                    updateSyncUI();
+                    return;
+                }
+                if (unsubscribeCloud) {
+                    unsubscribeCloud();
+                    unsubscribeCloud = null;
+                }
+                firebaseReady = false;
+
+                let rawConfig = null;
+                if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                    rawConfig = __firebase_config;
+                } else if (appSettings.firebaseConfigJson) {
+                    rawConfig = appSettings.firebaseConfigJson;
+                }
+
+                if (rawConfig) {
+                    const firebaseConfig = typeof rawConfig === 'string' ? JSON.parse(rawConfig) : rawConfig;
+                    if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
+                        throw new Error("Configuración Firebase incompleta");
+                    }
+
+                    if (firebase.apps && firebase.apps.length > 0) {
+                        for (let i = 0; i < firebase.apps.length; i++) {
+                            await firebase.apps[i].delete();
+                        }
+                    }
+
+                    firebase.initializeApp(firebaseConfig);
+                    auth = firebase.auth();
+                    db = firebase.firestore();
+
+                    try {
+                        await db.enablePersistence({ synchronizeTabs: true });
+                    } catch (err) {
+                        console.warn("Persistencia offline:", err.code);
+                    }
+
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await auth.signInWithCustomToken(__initial_auth_token);
+                    } else {
+                        await auth.signInAnonymously();
+                    }
+
+                    auth.onAuthStateChanged(function(user) {
+                        if (user) {
+                            currentUser = user;
+                            firebaseReady = true;
+                            setupRealtimeCloudListener();
+                            processSyncQueue();
+                            updateSyncUI();
+                        }
+                    });
+                } else {
+                    updateSyncUI();
+                }
+            } catch (error) {
+                console.error("Error inicializando Firebase:", error);
+                firebaseReady = false;
+                updateSyncUI();
+                showToast('Error en config. de Firebase: ' + error.message, 'error');
+            }
+        }
+
+        // =========================================================================
+        // 2. MODELO DE DATOS
+        // =========================================================================
+        const STORAGE_KEY_MATCHES = 'datapro_ccp_matches_v1';
+        const STORAGE_KEY_ACTIVE_ID = 'datapro_ccp_active_id_v1';
+        const STORAGE_KEY_SYNC_QUEUE = 'datapro_ccp_sync_queue_v1';
+
+        const STAT_METRICS = [
+            { key: 'goles', label: 'GOLES', icon: 'fa-futbol' },
+            { key: 'corners', label: 'TIROS DE ESQUINA (CORNERS)', icon: 'fa-flag' },
+            { key: 'cambios', label: 'CAMBIOS REALIZADOS', icon: 'fa-right-left' },
+            { key: 'llegadas', label: 'LLEGADAS / ATAQUES', icon: 'fa-bolt' },
+            { key: 'tirosPuerta', label: 'TIROS A PUERTA', icon: 'fa-bullseye' },
+            { key: 'faltas', label: 'FALTAS COMETIDAS', icon: 'fa-hand' },
+            { key: 'amarillas', label: 'TARJETAS AMARILLAS', icon: 'fa-square text-amber-400' },
+            { key: 'rojas', label: 'TARJETAS ROJAS', icon: 'fa-square text-rose-500' },
+            { key: 'fueraJuego', label: 'FUERA DE JUEGO', icon: 'fa-flag-checkered' }
+        ];
+
+        const FORMATIONS = {
+            '4-4-2': [1, 4, 4, 2],
+            '4-3-3': [1, 4, 3, 3],
+            '4-2-3-1': [1, 4, 2, 3, 1],
+            '3-5-2': [1, 3, 5, 2],
+            '5-3-2': [1, 5, 3, 2],
+            '4-1-4-1': [1, 4, 1, 4, 1]
+        };
+
+        function createBlankTeam(defaultName) {
+            return {
+                nombre: defaultName,
+                dt: '',
+                at: '',
+                pf: '',
+                formacion: '4-4-2',
+                titulares: Array.from({ length: 11 }, function(_, i) {
+                    return { num: String(i + 1), nombre: '', camb: false, gol: 0, ta: false, tr: false };
+                }),
+                suplentes: Array.from({ length: 5 }, function(_, i) {
+                    return { num: String(i + 12), nombre: '', camb: false, gol: 0, ta: false, tr: false };
+                })
+            };
+        }
+
+        function createBlankMatch() {
+            const today = new Date().toISOString().split('T')[0];
+            const stats = {};
+            STAT_METRICS.forEach(function(m) {
+                stats[m.key] = { local1T: 0, local2T: 0, visit1T: 0, visit2T: 0 };
+            });
+
+            return {
+                id: 'match_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+                updatedAt: Date.now(),
+                fecha: today,
+                hora: '15:00',
+                cancha: '',
+                categoria: 'ÚNICA',
+                torneo: 'COPA CIUDAD PEREIRA',
+                arbitro: '',
+                autoCalcGoals: true,
+                manualScoreLocal: 0,
+                manualScoreVisit: 0,
+                local: createBlankTeam('EQUIPO LOCAL'),
+                visitante: createBlankTeam('EQUIPO VISITANTE'),
+                stats: stats,
+                posesion: {
+                    local1T: 50, local2T: 50,
+                    secLocal1T: 0, secVisit1T: 0, secLocal2T: 0, secVisit2T: 0
+                },
+                reloj: {
+                    periodo: '1T', elapsed1T: 0, elapsed2T: 0, elapsedAdic: 0,
+                    addedMinutes: 0, running: false, lastTickTimestamp: null, possessionOwner: 'neutral'
+                },
+                golesEventos: [],
+                cambiosEventos: [],
+                observaciones: '',
+                firmas: { dtLocal: '', dtVisitante: '', arbitro: '' }
+            };
+        }
+
+        function ensureMatchSchema(m) {
+            if (!m) return createBlankMatch();
+            if (!m.reloj) {
+                m.reloj = {
+                    periodo: '1T', elapsed1T: 0, elapsed2T: 0, elapsedAdic: 0,
+                    addedMinutes: 0, running: false, lastTickTimestamp: null, possessionOwner: 'neutral'
+                };
+            }
+            if (!m.posesion) {
+                m.posesion = { local1T: 50, local2T: 50, secLocal1T: 0, secVisit1T: 0, secLocal2T: 0, secVisit2T: 0 };
+            }
+            if (typeof m.posesion.secLocal1T !== 'number') m.posesion.secLocal1T = 0;
+            if (typeof m.posesion.secVisit1T !== 'number') m.posesion.secVisit1T = 0;
+            if (typeof m.posesion.secLocal2T !== 'number') m.posesion.secLocal2T = 0;
+            if (typeof m.posesion.secVisit2T !== 'number') m.posesion.secVisit2T = 0;
+            return m;
+        }
+
+        let matchesMap = {};
+        let activeMatchId = null;
+        let pendingSyncIds = new Set();
+        let activePeriodFilter = 'all';
+
+        function loadLocalState() {
+            try {
+                const rawMatches = localStorage.getItem(STORAGE_KEY_MATCHES);
+                if (rawMatches) {
+                    matchesMap = JSON.parse(rawMatches);
+                    Object.keys(matchesMap).forEach(function(k) { ensureMatchSchema(matchesMap[k]); });
+                }
+                const rawQueue = localStorage.getItem(STORAGE_KEY_SYNC_QUEUE);
+                if (rawQueue) {
+                    pendingSyncIds = new Set(JSON.parse(rawQueue));
+                }
+                const savedActiveId = localStorage.getItem(STORAGE_KEY_ACTIVE_ID);
+
+                if (Object.keys(matchesMap).length === 0) {
+                    const initialMatch = createBlankMatch();
+                    matchesMap[initialMatch.id] = initialMatch;
+                    activeMatchId = initialMatch.id;
+                    persistLocalOnly();
+                } else if (savedActiveId && matchesMap[savedActiveId]) {
+                    activeMatchId = savedActiveId;
+                } else {
+                    activeMatchId = Object.keys(matchesMap)[0];
+                }
+            } catch (e) {
+                console.error("Error leyendo almacenamiento local:", e);
+                const fallback = createBlankMatch();
+                matchesMap = {};
+                matchesMap[fallback.id] = fallback;
+                activeMatchId = fallback.id;
+            }
+        }
+
+        function getCurrentMatch() {
+            return ensureMatchSchema(matchesMap[activeMatchId]);
+        }
+
+        function persistLocalOnly() {
+            try {
+                localStorage.setItem(STORAGE_KEY_MATCHES, JSON.stringify(matchesMap));
+                localStorage.setItem(STORAGE_KEY_ACTIVE_ID, activeMatchId);
+                localStorage.setItem(STORAGE_KEY_SYNC_QUEUE, JSON.stringify(Array.from(pendingSyncIds)));
+            } catch (e) {
+                console.error("Error guardando en localStorage:", e);
+            }
+        }
+
+        let saveDebounceTimer = null;
+        function saveCurrentMatch(immediateSync) {
+            const match = getCurrentMatch();
+            if (!match) return;
+            match.updatedAt = Date.now();
+            pendingSyncIds.add(match.id);
+            persistLocalOnly();
+            updateSyncUI();
+
+            if (immediateSync) {
+                processSyncQueue();
+            } else {
+                clearTimeout(saveDebounceTimer);
+                saveDebounceTimer = setTimeout(function() {
+                    processSyncQueue();
+                }, 800);
+            }
+        }
+
+        // =========================================================================
+        // 3. SINCRONIZACIÓN AUTOMÁTICA CON FIRESTORE
+        // =========================================================================
+        function getSyncRoomId() {
+            return (appSettings.syncRoom || 'default-room').replace(/[^a-zA-Z0-9_-]/g, '_');
+        }
+
+        async function processSyncQueue() {
+            updateSyncUI();
+            if (!navigator.onLine || !firebaseReady || !currentUser || !db) {
+                return;
+            }
+            if (pendingSyncIds.size === 0) return;
+
+            const spinIcon = document.getElementById('sync-spin-icon');
+            if (spinIcon) spinIcon.classList.add('fa-spin');
+
+            const roomId = getSyncRoomId();
+            const idsToSync = Array.from(pendingSyncIds);
+            for (let i = 0; i < idsToSync.length; i++) {
+                const matchId = idsToSync[i];
+                const matchData = matchesMap[matchId];
+                if (!matchData) {
+                    pendingSyncIds.delete(matchId);
+                    continue;
+                }
+                try {
+                    await db.collection('artifacts').doc(appId)
+                        .collection('rooms').doc(roomId)
+                        .collection('partidos').doc(matchId)
+                        .set(matchData, { merge: true });
+                    pendingSyncIds.delete(matchId);
+                } catch (err) {
+                    console.warn("Fallo al sincronizar partido:", matchId, err);
+                }
+            }
+
+            persistLocalOnly();
+            if (spinIcon) spinIcon.classList.remove('fa-spin');
+            updateSyncUI();
+        }
+
+        function setupRealtimeCloudListener() {
+            if (!firebaseReady || !currentUser || !db) return;
+            const roomId = getSyncRoomId();
+            unsubscribeCloud = db.collection('artifacts').doc(appId)
+                .collection('rooms').doc(roomId)
+                .collection('partidos')
+                .onSnapshot(function(snapshot) {
+                    let changed = false;
+                    snapshot.forEach(function(docSnap) {
+                        const cloudMatch = ensureMatchSchema(docSnap.data());
+                        const localMatch = matchesMap[cloudMatch.id];
+                        if (!pendingSyncIds.has(cloudMatch.id)) {
+                            if (!localMatch || (cloudMatch.updatedAt || 0) > (localMatch.updatedAt || 0)) {
+                                matchesMap[cloudMatch.id] = cloudMatch;
+                                changed = true;
+                            }
+                        }
+                    });
+                    if (changed) {
+                        persistLocalOnly();
+                        renderAllViews();
+                    }
+                    updateSyncUI();
+                }, function(error) {
+                    console.warn("Listener Firestore:", error);
+                });
+        }
+
+        function updateSyncUI() {
+            const dot = document.getElementById('sync-dot');
+            const label = document.getElementById('sync-label');
+            const sublabel = document.getElementById('sync-sublabel');
+            if (!dot || !label || !sublabel) return;
+
+            const isOnline = navigator.onLine;
+            const pendingCount = pendingSyncIds.size;
+
+            if (!isOnline) {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500';
+                label.className = 'text-[10px] font-bold text-amber-400';
+                label.textContent = 'Sin Conexión';
+                sublabel.textContent = pendingCount > 0 ? pendingCount + ' pend. (Local)' : 'Guardado Local';
+            } else if (!firebaseReady) {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
+                label.className = 'text-[10px] font-bold text-amber-300';
+                label.textContent = 'Solo Local';
+                sublabel.textContent = 'Configura Nube';
+            } else if (pendingCount > 0) {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-sky-400 animate-ping';
+                label.className = 'text-[10px] font-bold text-sky-400';
+                label.textContent = 'Sincronizando...';
+                sublabel.textContent = pendingCount + ' cambio(s)';
+            } else {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500';
+                label.className = 'text-[10px] font-bold text-emerald-400';
+                label.textContent = 'Web Sincronizada';
+                sublabel.textContent = 'Sala: ' + getSyncRoomId();
+            }
+        }
+
+        window.addEventListener('online', function() {
+            showToast('Conexión restaurada. Sincronizando datos...', 'success');
+            processSyncQueue();
+        });
+
+        window.addEventListener('offline', function() {
+            showToast('Modo Sin Conexión activado. Todo se guarda localmente.', 'warning');
+            updateSyncUI();
+        });
+
+        function manualSyncNow() {
+            if (!firebaseReady) {
+                toggleSettingsModal(true);
+                showToast('Configura Firebase para sincronizar con la web', 'warning');
+                return;
+            }
+            if (!navigator.onLine) {
+                showToast('Sin internet. Los datos están seguros en tu celular.', 'warning');
+                return;
+            }
+            Object.keys(matchesMap).forEach(function(id) { pendingSyncIds.add(id); });
+            processSyncQueue();
+            showToast('Sincronización ejecutada correctamente', 'success');
+        }
+
+        // =========================================================================
+        // 4. UTILIDADES DE INTERFAZ
+        // =========================================================================
+        let toastTimeout = null;
+        function showToast(message, type) {
+            const container = document.getElementById('toast-container');
+            const icon = document.getElementById('toast-icon');
+            const msg = document.getElementById('toast-msg');
+            if (!container || !icon || !msg) return;
+
+            msg.textContent = message;
+            if (type === 'warning') {
+                icon.className = 'fa-solid fa-wifi text-amber-400 text-lg';
+            } else if (type === 'error') {
+                icon.className = 'fa-solid fa-triangle-exclamation text-rose-400 text-lg';
+            } else {
+                icon.className = 'fa-solid fa-circle-check text-emerald-400 text-lg';
+            }
+
+            container.classList.remove('opacity-0', 'translate-y-[-10px]');
+            container.classList.add('opacity-100', 'translate-y-0');
+
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(function() {
+                container.classList.remove('opacity-100', 'translate-y-0');
+                container.classList.add('opacity-0', 'translate-y-[-10px]');
+            }, 3000);
+        }
+
+        function customConfirm(title, message, onConfirm) {
+            const modal = document.getElementById('confirm-modal');
+            document.getElementById('confirm-title').textContent = title;
+            document.getElementById('confirm-message').textContent = message;
+            modal.classList.remove('hidden');
+
+            const cancelBtn = document.getElementById('confirm-cancel-btn');
+            const okBtn = document.getElementById('confirm-ok-btn');
+
+            const cleanup = function() {
+                modal.classList.add('hidden');
+                cancelBtn.onclick = null;
+                okBtn.onclick = null;
+            };
+
+            cancelBtn.onclick = cleanup;
+            okBtn.onclick = function() {
+                cleanup();
+                onConfirm();
+            };
+        }
+
+        function switchTab(tabName) {
+            document.querySelectorAll('.tab-content').forEach(function(el) { el.classList.add('hidden'); });
+            const target = document.getElementById('tab-' + tabName);
+            if (target) target.classList.remove('hidden');
+
+            document.querySelectorAll('.nav-tab-btn').forEach(function(btn) {
+                btn.classList.remove('text-emerald-400', 'border-emerald-400', 'bg-slate-900/60');
+                btn.classList.add('text-slate-400', 'border-transparent');
+            });
+
+            const activeBtn = document.getElementById('nav-btn-' + tabName);
+            if (activeBtn) {
+                activeBtn.classList.remove('text-slate-400', 'border-transparent');
+                activeBtn.classList.add('text-emerald-400', 'border-emerald-400', 'bg-slate-900/60');
+            }
+
+            if (tabName === 'planilla') {
+                renderOfficialSheet();
+            } else if (tabName === 'datos') {
+                resizeAndRestoreAllCanvases();
+            } else if (tabName === 'incidencias') {
+                updateLiveMinuteTags();
+            }
+        }
+
+        // =========================================================================
+        // 4B. CRONÓMETRO EN VIVO Y POSESIÓN
+        // =========================================================================
+        let clockInterval = null;
+
+        function startClockTicker() {
+            if (clockInterval) clearInterval(clockInterval);
+            clockInterval = setInterval(function() {
+                const m = getCurrentMatch();
+                if (!m || !m.reloj.running) return;
+
+                const now = Date.now();
+                const last = m.reloj.lastTickTimestamp || now;
+                const deltaSec = Math.floor((now - last) / 1000);
+
+                if (deltaSec >= 1) {
+                    m.reloj.lastTickTimestamp = last + (deltaSec * 1000);
+
+                    if (m.reloj.periodo === '1T') {
+                        m.reloj.elapsed1T += deltaSec;
+                    } else if (m.reloj.periodo === '2T') {
+                        m.reloj.elapsed2T += deltaSec;
+                    } else {
+                        m.reloj.elapsedAdic += deltaSec;
+                    }
+
+                    if (m.reloj.possessionOwner === 'local' || m.reloj.possessionOwner === 'visitante') {
+                        const isFirstHalf = m.reloj.periodo === '1T';
+                        if (isFirstHalf) {
+                            if (m.reloj.possessionOwner === 'local') m.posesion.secLocal1T += deltaSec;
+                            else m.posesion.secVisit1T += deltaSec;
+
+                            const tot1T = m.posesion.secLocal1T + m.posesion.secVisit1T;
+                            if (tot1T > 0) {
+                                m.posesion.local1T = Math.round((m.posesion.secLocal1T / tot1T) * 100);
+                            }
+                        } else {
+                            if (m.reloj.possessionOwner === 'local') m.posesion.secLocal2T += deltaSec;
+                            else m.posesion.secVisit2T += deltaSec;
+
+                            const tot2T = m.posesion.secLocal2T + m.posesion.secVisit2T;
+                            if (tot2T > 0) {
+                                m.posesion.local2T = Math.round((m.posesion.secLocal2T / tot2T) * 100);
+                            }
+                        }
+                    }
+
+                    persistLocalOnly();
+                    renderClockAndPossessionLive();
+                }
+            }, 250);
+        }
+
+        function toggleClock() {
+            const m = getCurrentMatch();
+            m.reloj.running = !m.reloj.running;
+            m.reloj.lastTickTimestamp = m.reloj.running ? Date.now() : null;
+            saveCurrentMatch();
+            renderClockAndPossessionLive();
+        }
+
+        function setClockPeriod(period) {
+            const m = getCurrentMatch();
+            m.reloj.periodo = period;
+            if (m.reloj.running) {
+                m.reloj.lastTickTimestamp = Date.now();
+            }
+            saveCurrentMatch();
+            renderClockAndPossessionLive();
+        }
+
+        function updateAddedMinutes(val) {
+            const m = getCurrentMatch();
+            m.reloj.addedMinutes = parseInt(val, 10) || 0;
+            saveCurrentMatch();
+            renderClockAndPossessionLive();
+        }
+
+        function resetCurrentPeriodClock() {
+            const m = getCurrentMatch();
+            customConfirm('Reiniciar Periodo', '¿Deseas reiniciar a 00:00 el cronómetro del periodo ' + m.reloj.periodo + '?', function() {
+                if (m.reloj.periodo === '1T') m.reloj.elapsed1T = 0;
+                else if (m.reloj.periodo === '2T') m.reloj.elapsed2T = 0;
+                else m.reloj.elapsedAdic = 0;
+                m.reloj.running = false;
+                m.reloj.lastTickTimestamp = null;
+                saveCurrentMatch();
+                renderClockAndPossessionLive();
+                showToast('Cronómetro reiniciado a 00:00', 'warning');
+            });
+        }
+
+        function setPossessionOwner(owner) {
+            const m = getCurrentMatch();
+            m.reloj.possessionOwner = owner;
+            if (owner !== 'neutral' && !m.reloj.running) {
+                m.reloj.running = true;
+                m.reloj.lastTickTimestamp = Date.now();
+            }
+            saveCurrentMatch();
+            renderClockAndPossessionLive();
+        }
+
+        function getFormattedClockInfo(m) {
+            let totalSec = 0;
+            if (m.reloj.periodo === '1T') totalSec = m.reloj.elapsed1T;
+            else if (m.reloj.periodo === '2T') totalSec = m.reloj.elapsed2T;
+            else totalSec = m.reloj.elapsedAdic;
+
+            const mins = Math.floor(totalSec / 60);
+            const secs = totalSec % 60;
+            const mmss = String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+
+            let eventMinuteStr = '';
+            if (m.reloj.periodo === '1T') {
+                eventMinuteStr = (mins + 1) + "' 1T";
+            } else if (m.reloj.periodo === '2T') {
+                eventMinuteStr = (45 + mins + 1) + "'";
+            } else {
+                eventMinuteStr = '90+' + (mins + 1) + "'";
+            }
+
+            return { mmss: mmss, mins: mins, secs: secs, eventMinuteStr: eventMinuteStr };
+        }
+
+        function updateLiveMinuteTags() {
+            const m = getCurrentMatch();
+            const info = getFormattedClockInfo(m);
+            document.querySelectorAll('.live-minute-tag').forEach(function(el) {
+                el.textContent = info.eventMinuteStr;
+            });
+        }
+
+        function fillCurrentMinuteTo(inputId) {
+            const m = getCurrentMatch();
+            const info = getFormattedClockInfo(m);
+            const inp = document.getElementById(inputId);
+            if (inp) inp.value = info.eventMinuteStr;
+        }
+
+        function renderClockAndPossessionLive() {
+            const m = getCurrentMatch();
+            if (!m) return;
+
+            const info = getFormattedClockInfo(m);
+            const clockDisp = document.getElementById('clock-display');
+            if (clockDisp) {
+                clockDisp.textContent = info.mmss;
+                clockDisp.className = 'font-mono text-base font-black tracking-wider ' + (m.reloj.running ? 'text-emerald-400' : 'text-amber-300');
+            }
+
+            const badgeExtra = document.getElementById('clock-badge-extra');
+            if (badgeExtra) {
+                if (m.reloj.addedMinutes > 0) {
+                    badgeExtra.classList.remove('hidden');
+                    badgeExtra.textContent = '+' + m.reloj.addedMinutes + "'";
+                } else {
+                    badgeExtra.classList.add('hidden');
+                }
+            }
+
+            const addedSel = document.getElementById('added-minutes-select');
+            if (addedSel) addedSel.value = String(m.reloj.addedMinutes || 0);
+
+            const playBtn = document.getElementById('clock-play-btn');
+            const playIcon = document.getElementById('clock-play-icon');
+            if (playBtn && playIcon) {
+                if (m.reloj.running) {
+                    playBtn.className = 'w-8 h-8 rounded-lg bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 flex items-center justify-center shadow transition';
+                    playIcon.className = 'fa-solid fa-pause text-xs';
+                } else {
+                    playBtn.className = 'w-8 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white flex items-center justify-center shadow transition';
+                    playIcon.className = 'fa-solid fa-play text-xs';
+                }
+            }
+
+            ['1T', '2T', 'ADICIONAL'].forEach(function(p) {
+                const btn = document.getElementById('clk-period-' + p);
+                if (!btn) return;
+                btn.className = m.reloj.periodo === p
+                    ? 'px-2 py-1 rounded bg-emerald-600 text-white transition'
+                    : 'px-2 py-1 rounded text-slate-400 transition';
+            });
+
+            const owner = m.reloj.possessionOwner || 'neutral';
+            const posBtnL = document.getElementById('pos-btn-local');
+            const posBtnN = document.getElementById('pos-btn-neutral');
+            const posBtnV = document.getElementById('pos-btn-visitante');
+
+            if (posBtnL && posBtnN && posBtnV) {
+                posBtnL.className = owner === 'local'
+                    ? 'flex-1 sm:flex-initial px-2.5 py-1 rounded-lg text-[10px] font-black flex items-center justify-center gap-1 bg-sky-600 text-white border border-sky-400 shadow-lg animate-pulse transition'
+                    : 'flex-1 sm:flex-initial px-2.5 py-1 rounded-lg text-[10px] font-black flex items-center justify-center gap-1 bg-slate-800 text-sky-400 border border-slate-700 transition';
+
+                posBtnN.className = owner === 'neutral'
+                    ? 'px-2 py-1 rounded-lg text-[10px] font-bold bg-slate-600 text-white transition'
+                    : 'px-2 py-1 rounded-lg text-[10px] font-bold bg-slate-800 text-slate-400 transition';
+
+                posBtnV.className = owner === 'visitante'
+                    ? 'flex-1 sm:flex-initial px-2.5 py-1 rounded-lg text-[10px] font-black flex items-center justify-center gap-1 bg-amber-500 text-slate-950 border border-amber-300 shadow-lg animate-pulse transition'
+                    : 'flex-1 sm:flex-initial px-2.5 py-1 rounded-lg text-[10px] font-black flex items-center justify-center gap-1 bg-slate-800 text-amber-400 border border-slate-700 transition';
+            }
+
+            const sPosL = document.getElementById('stats-pos-btn-local');
+            const sPosN = document.getElementById('stats-pos-btn-neutral');
+            const sPosV = document.getElementById('stats-pos-btn-visitante');
+            if (sPosL && sPosN && sPosV) {
+                sPosL.className = owner === 'local'
+                    ? 'py-2.5 px-2 rounded-xl bg-sky-600 border-2 border-sky-300 text-white font-black text-xs flex flex-col items-center gap-1 shadow-lg transition'
+                    : 'py-2.5 px-2 rounded-xl bg-slate-900 border border-slate-700 text-sky-400 font-black text-xs flex flex-col items-center gap-1 active:scale-95 transition';
+
+                sPosN.className = owner === 'neutral'
+                    ? 'py-2.5 px-2 rounded-xl bg-slate-700 border-2 border-slate-400 text-white font-bold text-xs flex flex-col items-center justify-center gap-1 transition'
+                    : 'py-2.5 px-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-bold text-xs flex flex-col items-center justify-center gap-1 active:scale-95 transition';
+
+                sPosV.className = owner === 'visitante'
+                    ? 'py-2.5 px-2 rounded-xl bg-amber-500 border-2 border-amber-200 text-slate-950 font-black text-xs flex flex-col items-center gap-1 shadow-lg transition'
+                    : 'py-2.5 px-2 rounded-xl bg-slate-900 border border-slate-700 text-amber-400 font-black text-xs flex flex-col items-center gap-1 active:scale-95 transition';
+            }
+
+            updatePossessionUI();
+            updateLiveMinuteTags();
+        }
+
+        // =========================================================================
+        // 5. GESTOR DE PARTIDOS
+        // =========================================================================
+        function toggleMatchesModal(show) {
+            const modal = document.getElementById('matches-modal');
+            if (!modal) return;
+            if (show) {
+                renderSavedMatchesList();
+                modal.classList.remove('hidden');
+            } else {
+                modal.classList.add('hidden');
+            }
+        }
+
+        function renderSavedMatchesList() {
+            const container = document.getElementById('saved-matches-list');
+            const sortedMatches = Object.values(matchesMap).sort(function(a, b) {
+                return (b.updatedAt || 0) - (a.updatedAt || 0);
+            });
+
+            container.innerHTML = sortedMatches.map(function(m) {
+                const isSelected = m.id === activeMatchId;
+                const scoreL = getComputedScore(m, 'local');
+                const scoreV = getComputedScore(m, 'visitante');
+                const isPending = pendingSyncIds.has(m.id);
+
+                return `
+                    <div class="p-3 rounded-xl border ${isSelected ? 'bg-slate-800/90 border-emerald-500' : 'bg-slate-950 border-slate-800'} flex items-center justify-between gap-2">
+                        <div onclick="selectMatch('${m.id}')" class="flex-1 cursor-pointer min-w-0">
+                            <div class="flex items-center gap-2 mb-1">
+                                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-amber-400">${m.fecha || 'Sin fecha'}</span>
+                                <span class="text-[10px] text-slate-400 truncate">${escapeHtml(m.torneo)}</span>
+                                ${isPending ? '<span class="text-[9px] text-amber-400"><i class="fa-solid fa-cloud-arrow-up"></i> Local</span>' : '<span class="text-[9px] text-emerald-400"><i class="fa-solid fa-check"></i></span>'}
+                            </div>
+                            <div class="font-bold text-sm text-white truncate">
+                                ${escapeHtml(m.local.nombre)} <span class="text-emerald-400 font-mono mx-1">${scoreL} - ${scoreV}</span> ${escapeHtml(m.visitante.nombre)}
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" onclick="selectMatch('${m.id}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 text-xs font-bold">Abrir</button>
+                            ${sortedMatches.length > 1 ? `
+                                <button type="button" onclick="deleteMatch('${m.id}')" class="w-8 h-8 rounded-lg bg-rose-950/60 text-rose-400 hover:bg-rose-900 flex items-center justify-center">
+                                    <i class="fa-solid fa-trash-can text-xs"></i>
+                                </button>
+                            ` : ''}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function createNewMatch() {
+            const newMatch = createBlankMatch();
+            matchesMap[newMatch.id] = newMatch;
+            activeMatchId = newMatch.id;
+            saveCurrentMatch(true);
+            renderAllViews();
+            toggleMatchesModal(false);
+            showToast('Nueva planilla de partido creada', 'success');
+        }
+
+        function selectMatch(id) {
+            if (!matchesMap[id]) return;
+            activeMatchId = id;
+            persistLocalOnly();
+            renderAllViews();
+            toggleMatchesModal(false);
+            showToast('Partido cargado', 'success');
+        }
+
+        function deleteMatch(id) {
+            customConfirm('Eliminar Planilla', '¿Seguro que deseas eliminar este partido de forma permanente?', async function() {
+                delete matchesMap[id];
+                pendingSyncIds.delete(id);
+                if (activeMatchId === id) {
+                    activeMatchId = Object.keys(matchesMap)[0];
+                }
+                persistLocalOnly();
+                renderSavedMatchesList();
+                renderAllViews();
+                if (firebaseReady && currentUser && db) {
+                    try {
+                        await db.collection('artifacts').doc(appId)
+                            .collection('rooms').doc(getSyncRoomId())
+                            .collection('partidos').doc(id).delete();
+                    } catch (e) {
+                        console.warn("No se pudo borrar en nube:", e);
+                    }
+                }
+                showToast('Planilla eliminada', 'warning');
+            });
+        }
+
+        function exportCurrentMatchJSON() {
+            const match = getCurrentMatch();
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(match, null, 2));
+            const a = document.createElement('a');
+            a.setAttribute("href", dataStr);
+            a.setAttribute("download", ('DataPro_' + match.local.nombre + '_vs_' + match.visitante.nombre + '_' + match.fecha + '.json').replace(/\s+/g, '_'));
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            showToast('Archivo JSON exportado', 'success');
+        }
+
+        function importMatchJSON(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const imported = ensureMatchSchema(JSON.parse(e.target.result));
+                    if (!imported.id) imported.id = 'match_' + Date.now();
+                    matchesMap[imported.id] = imported;
+                    activeMatchId = imported.id;
+                    saveCurrentMatch(true);
+                    renderAllViews();
+                    toggleMatchesModal(false);
+                    showToast('Planilla importada y sincronizada', 'success');
+                } catch (err) {
+                    showToast('Archivo JSON inválido', 'error');
+                } finally {
+                    event.target.value = '';
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        // =========================================================================
+        // 6. PESTAÑA 1: DATOS GENERALES, MARCADOR Y FIRMAS DIGITALES
+        // =========================================================================
+        function getComputedScore(match, side) {
+            if (match.autoCalcGoals) {
+                const g = match.stats.goles;
+                return side === 'local' ? (g.local1T + g.local2T) : (g.visit1T + g.visit2T);
+            }
+            return side === 'local' ? match.manualScoreLocal : match.manualScoreVisit;
+        }
+
+        function updateMatchField(field, value) {
+            const m = getCurrentMatch();
+            m[field] = value;
+            saveCurrentMatch();
+            updateHeaderAndScores();
+        }
+
+        function toggleAutoGoals(checked) {
+            const m = getCurrentMatch();
+            m.autoCalcGoals = checked;
+            saveCurrentMatch();
+            updateHeaderAndScores();
+        }
+
+        function adjustMainScore(side, delta) {
+            const m = getCurrentMatch();
+            if (m.autoCalcGoals) {
+                const key1 = side === 'local' ? 'local1T' : 'visit1T';
+                const key2 = side === 'local' ? 'local2T' : 'visit2T';
+                if (delta > 0) {
+                    m.stats.goles[key2] += 1;
+                } else {
+                    if (m.stats.goles[key2] > 0) m.stats.goles[key2] -= 1;
+                    else if (m.stats.goles[key1] > 0) m.stats.goles[key1] -= 1;
+                }
+                renderStatsTab();
+            } else {
+                if (side === 'local') {
+                    m.manualScoreLocal = Math.max(0, (m.manualScoreLocal || 0) + delta);
+                } else {
+                    m.manualScoreVisit = Math.max(0, (m.manualScoreVisit || 0) + delta);
+                }
+            }
+            saveCurrentMatch();
+            updateHeaderAndScores();
+        }
+
+        function updateHeaderAndScores() {
+            const m = getCurrentMatch();
+            const scoreL = getComputedScore(m, 'local');
+            const scoreV = getComputedScore(m, 'visitante');
+
+            document.getElementById('mini-local-name').textContent = m.local.nombre || 'EQUIPO LOCAL';
+            document.getElementById('mini-visit-name').textContent = m.visitante.nombre || 'EQUIPO VISITANTE';
+            document.getElementById('mini-local-score').textContent = scoreL;
+            document.getElementById('mini-visit-score').textContent = scoreV;
+
+            document.getElementById('main-local-score').textContent = scoreL;
+            document.getElementById('main-visit-score').textContent = scoreV;
+            document.getElementById('score-card-local-name').textContent = m.local.nombre || 'Equipo Local';
+            document.getElementById('score-card-visit-name').textContent = m.visitante.nombre || 'Equipo Visitante';
+
+            document.getElementById('header-match-subtitle').textContent = (m.torneo || 'COPA CIUDAD PEREIRA') + ' • ' + (m.fecha || '');
+            document.getElementById('badge-categoria-display').textContent = m.categoria || 'ÚNICA';
+
+            const statsHLocal = document.getElementById('stats-header-local');
+            const statsHVisit = document.getElementById('stats-header-visit');
+            if (statsHLocal) statsHLocal.textContent = m.local.nombre || 'LOCAL';
+            if (statsHVisit) statsHVisit.textContent = m.visitante.nombre || 'VISITANTE';
+        }
+
+        const signatureCanvases = ['dtLocal', 'dtVisitante', 'arbitro'];
+        function initSignaturePads() {
+            signatureCanvases.forEach(function(sigKey) {
+                const canvas = document.getElementById('sig-' + sigKey);
+                if (!canvas) return;
+                const ctx = canvas.getContext('2d');
+                let drawing = false;
+
+                const getPos = function(e) {
+                    const rect = canvas.getBoundingClientRect();
+                    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                    return { x: clientX - rect.left, y: clientY - rect.top };
+                };
+
+                const startDraw = function(e) {
+                    drawing = true;
+                    const pos = getPos(e);
+                    ctx.beginPath();
+                    ctx.moveTo(pos.x, pos.y);
+                };
+
+                const moveDraw = function(e) {
+                    if (!drawing) return;
+                    if (e.cancelable) e.preventDefault();
+                    const pos = getPos(e);
+                    ctx.lineWidth = 2.2;
+                    ctx.lineCap = 'round';
+                    ctx.strokeStyle = '#0f172a';
+                    ctx.lineTo(pos.x, pos.y);
+                    ctx.stroke();
+                };
+
+                const endDraw = function() {
+                    if (!drawing) return;
+                    drawing = false;
+                    const m = getCurrentMatch();
+                    m.firmas[sigKey] = canvas.toDataURL('image/png');
+                    saveCurrentMatch();
+                };
+
+                canvas.addEventListener('mousedown', startDraw);
+                canvas.addEventListener('mousemove', moveDraw);
+                window.addEventListener('mouseup', endDraw);
+
+                canvas.addEventListener('touchstart', startDraw, { passive: false });
+                canvas.addEventListener('touchmove', moveDraw, { passive: false });
+                canvas.addEventListener('touchend', endDraw);
+            });
+        }
+
+        function resizeAndRestoreAllCanvases() {
+            const m = getCurrentMatch();
+            signatureCanvases.forEach(function(sigKey) {
+                const canvas = document.getElementById('sig-' + sigKey);
+                if (!canvas) return;
+                const rect = canvas.parentElement.getBoundingClientRect();
+                if (rect.width > 0 && rect.height > 0) {
+                    canvas.width = rect.width;
+                    canvas.height = rect.height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    if (m.firmas && m.firmas[sigKey]) {
+                        const img = new Image();
+                        img.onload = function() { ctx.drawImage(img, 0, 0, canvas.width, canvas.height); };
+                        img.src = m.firmas[sigKey];
+                    }
+                }
+            });
+        }
+
+        function clearSignature(sigKey) {
+            const canvas = document.getElementById('sig-' + sigKey);
+            if (canvas) {
+                const ctx = canvas.getContext('2d');
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+            }
+            const m = getCurrentMatch();
+            m.firmas[sigKey] = '';
+            saveCurrentMatch();
+        }
+
+        window.addEventListener('resize', function() {
+            if (!document.getElementById('tab-datos').classList.contains('hidden')) {
+                resizeAndRestoreAllCanvases();
+            }
+        });
+
+        // =========================================================================
+        // 7. PESTAÑAS 2 Y 3: EQUIPOS, CANCHA TÁCTICA Y NÓMINA
+        // =========================================================================
+        function triggerRosterPicker(side, useCamera) {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = 'image/*';
+            if (useCamera) {
+                input.setAttribute('capture', 'environment');
+            }
+            input.onchange = function(ev) {
+                handleRosterImageUpload(ev, side);
+            };
+            input.click();
+        }
+
+        function renderTeamTab(side) {
+            const m = getCurrentMatch();
+            const team = m[side];
+            const container = document.getElementById('team-container-' + side);
+            const accentColor = side === 'local' ? 'sky' : 'amber';
+            const titleLabel = side === 'local' ? 'EQUIPO LOCAL' : 'EQUIPO VISITANTE';
+
+            const lines = FORMATIONS[team.formacion] || [1, 4, 4, 2];
+            let playerIndex = 0;
+            let pitchRowsHtml = '';
+
+            const lineSlices = [];
+            lines.forEach(function(count) {
+                lineSlices.push(team.titulares.slice(playerIndex, playerIndex + count));
+                playerIndex += count;
+            });
+
+            lineSlices.reverse().forEach(function(linePlayers) {
+                pitchRowsHtml += `
+                    <div class="flex justify-around items-center w-full px-2">
+                        ${linePlayers.map(function(p) {
+                            return `
+                                <div class="flex flex-col items-center">
+                                    <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-full ${side === 'local' ? 'bg-sky-600 border-white' : 'bg-amber-500 border-slate-950 text-slate-950'} border-2 flex items-center justify-center font-mono font-black text-xs shadow-md">
+                                        ${escapeHtml(p.num || '?')}
+                                    </div>
+                                    <span class="mt-0.5 px-1.5 py-0.2 bg-slate-950/85 text-white text-[9px] font-bold rounded max-w-[68px] truncate">
+                                        ${escapeHtml(p.nombre || 'Titular')}
+                                    </span>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `;
+            });
+
+            container.innerHTML = `
+                <!-- Escáner IA por Cámara / Fototeca -->
+                <div class="bg-gradient-to-r from-slate-900 via-slate-900 to-emerald-950/40 border border-emerald-500/40 rounded-2xl p-3.5 shadow-lg space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-xs font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                                <i class="fa-solid fa-camera"></i> Escaneo Rápido de Nómina (IA)
+                            </h3>
+                            <p class="text-[11px] text-slate-300">Toma foto o selecciona un archivo de tu fototeca para rellenar la nómina.</p>
+                        </div>
+                        <div class="flex items-center gap-2 w-full sm:w-auto">
+                            <button type="button" onclick="triggerRosterPicker('${side}', true)" class="flex-1 sm:flex-initial bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-black text-xs px-3.5 py-2.5 rounded-xl flex items-center justify-center gap-2 shadow transition">
+                                <i class="fa-solid fa-camera"></i>
+                                <span>Cámara</span>
+                            </button>
+                            <button type="button" onclick="triggerRosterPicker('${side}', false)" class="flex-1 sm:flex-initial bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 font-bold text-xs px-3.5 py-2.5 rounded-xl border border-slate-700 flex items-center justify-center gap-1.5 transition">
+                                <i class="fa-solid fa-images text-amber-400"></i>
+                                <span>Fototeca / Archivos</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="scan-status-${side}" class="hidden bg-slate-950/90 border border-slate-800 rounded-xl p-2.5 flex items-center gap-3">
+                        <img id="scan-preview-${side}" src="" alt="Vista previa planilla" class="w-14 h-14 object-cover rounded-lg border border-slate-700 shrink-0">
+                        <div class="flex-1 min-w-0">
+                            <div id="scan-msg-${side}" class="text-xs font-bold text-emerald-400 flex items-center gap-2">
+                                <i class="fa-solid fa-spinner fa-spin"></i> Analizando planilla con IA...
+                            </div>
+                            <p id="scan-sub-${side}" class="text-[10px] text-slate-400 mt-0.5">Extrayendo equipo, cuerpo técnico, 11 titulares y 5 suplentes...</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Datos del Equipo y Cuerpo Técnico -->
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 shadow-lg">
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                        <h2 class="text-sm font-black uppercase tracking-wider text-${accentColor}-400">${titleLabel}</h2>
+                        <div class="flex items-center gap-2">
+                            <span class="text-[11px] font-bold text-slate-400">FORMACIÓN:</span>
+                            <select onchange="updateTeamField('${side}', 'formacion', this.value)" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono font-bold text-emerald-400">
+                                ${Object.keys(FORMATIONS).map(function(f) {
+                                    return `<option value="${f}" ${team.formacion === f ? 'selected' : ''}>${f}</option>`;
+                                }).join('')}
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div class="sm:col-span-2">
+                            <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">Nombre del Equipo</label>
+                            <input type="text" value="${escapeHtml(team.nombre)}" oninput="updateTeamField('${side}', 'nombre', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-bold text-white focus:border-${accentColor}-500 focus:outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">DT (Director Técnico)</label>
+                            <input type="text" value="${escapeHtml(team.dt)}" placeholder="Nombre DT" oninput="updateTeamField('${side}', 'dt', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">AT (Asistente)</label>
+                                <input type="text" value="${escapeHtml(team.at)}" placeholder="Nombre AT" oninput="updateTeamField('${side}', 'at', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white">
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">PF (Prep. Físico)</label>
+                                <input type="text" value="${escapeHtml(team.pf)}" placeholder="Nombre PF" oninput="updateTeamField('${side}', 'pf', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pizarra Táctica Visual -->
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 shadow-lg">
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="text-xs font-extrabold uppercase text-emerald-400"><i class="fa-solid fa-chalkboard-user mr-1"></i> Pizarra Táctica (${team.formacion})</span>
+                        <span class="text-[10px] text-slate-400">Se actualiza con los 11 titulares</span>
+                    </div>
+                    <div class="soccer-pitch rounded-xl h-64 sm:h-72 flex flex-col justify-between py-3 px-1 overflow-hidden">
+                        <div class="absolute inset-x-0 top-1/2 border-t border-white/50 pointer-events-none"></div>
+                        <div class="w-16 h-16 rounded-full border border-white/50 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"></div>
+                        ${pitchRowsHtml}
+                    </div>
+                </div>
+
+                <!-- Tabla de 11 Titulares -->
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4 shadow-lg">
+                    <div class="flex items-center justify-between mb-2.5">
+                        <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Titulares (11)</h3>
+                        <div class="flex gap-2 text-[10px] font-black text-slate-400 pr-1">
+                            <span class="w-8 text-center">CAMB</span>
+                            <span class="w-10 text-center text-emerald-400">GOL</span>
+                            <span class="w-8 text-center text-amber-400">TA</span>
+                            <span class="w-8 text-center text-rose-400">TR</span>
+                        </div>
+                    </div>
+                    <div class="space-y-2">
+                        ${team.titulares.map(function(p, idx) { return renderPlayerRow(side, 'titulares', idx, p); }).join('')}
+                    </div>
+                </div>
+
+                <!-- Tabla de 5 Suplentes -->
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4 shadow-lg">
+                    <div class="flex items-center justify-between mb-2.5">
+                        <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-300">Suplentes (5)</h3>
+                        <div class="flex gap-2 text-[10px] font-black text-slate-400 pr-1">
+                            <span class="w-8 text-center">CAMB</span>
+                            <span class="w-10 text-center text-emerald-400">GOL</span>
+                            <span class="w-8 text-center text-amber-400">TA</span>
+                            <span class="w-8 text-center text-rose-400">TR</span>
+                        </div>
+                    </div>
+                    <div class="space-y-2">
+                        ${team.suplentes.map(function(p, idx) { return renderPlayerRow(side, 'suplentes', idx, p); }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderPlayerRow(side, group, idx, player) {
+            return `
+                <div class="flex items-center gap-1.5 bg-slate-950 border border-slate-800/90 rounded-xl p-1.5">
+                    <input type="text" value="${escapeHtml(player.num)}" placeholder="#" oninput="updatePlayerField('${side}', '${group}', ${idx}, 'num', this.value)" class="w-9 h-9 bg-slate-900 border border-slate-700 rounded-lg text-center font-mono font-bold text-xs text-white shrink-0">
+                    <input type="text" value="${escapeHtml(player.nombre)}" placeholder="Nombre jugador..." oninput="updatePlayerField('${side}', '${group}', ${idx}, 'nombre', this.value)" class="flex-1 min-w-0 h-9 bg-slate-900 border border-slate-700 rounded-lg px-2.5 text-xs text-white">
+                    
+                    <button type="button" onclick="togglePlayerBool('${side}', '${group}', ${idx}, 'camb')" class="w-8 h-9 rounded-lg font-bold text-xs flex items-center justify-center shrink-0 transition ${player.camb ? 'bg-sky-600 text-white' : 'bg-slate-900 text-slate-500 border border-slate-800'}">
+                        <i class="fa-solid fa-arrows-rotate"></i>
+                    </button>
+
+                    <button type="button" onclick="incrementPlayerGoal('${side}', '${group}', ${idx})" oncontextmenu="decrementPlayerGoal(event, '${side}', '${group}', ${idx})" class="w-10 h-9 rounded-lg font-mono font-black text-xs flex items-center justify-center gap-0.5 shrink-0 transition ${player.gol > 0 ? 'bg-emerald-600 text-white' : 'bg-slate-900 text-slate-400 border border-slate-800'}">
+                        <i class="fa-solid fa-futbol text-[10px]"></i>${player.gol}
+                    </button>
+
+                    <button type="button" onclick="togglePlayerBool('${side}', '${group}', ${idx}, 'ta')" class="w-8 h-9 rounded-lg font-bold text-xs flex items-center justify-center shrink-0 transition ${player.ta ? 'bg-amber-400 text-slate-950' : 'bg-slate-900 text-slate-600 border border-slate-800'}">
+                        <span class="w-3 h-4 rounded-xs ${player.ta ? 'bg-slate-950' : 'bg-amber-400/40'}"></span>
+                    </button>
+
+                    <button type="button" onclick="togglePlayerBool('${side}', '${group}', ${idx}, 'tr')" class="w-8 h-9 rounded-lg font-bold text-xs flex items-center justify-center shrink-0 transition ${player.tr ? 'bg-rose-600 text-white' : 'bg-slate-900 text-slate-600 border border-slate-800'}">
+                        <span class="w-3 h-4 rounded-xs ${player.tr ? 'bg-white' : 'bg-rose-500/40'}"></span>
+                    </button>
+                </div>
+            `;
+        }
+
+        function updateTeamField(side, field, value) {
+            const m = getCurrentMatch();
+            m[side][field] = value;
+            saveCurrentMatch();
+            updateHeaderAndScores();
+            if (field === 'formacion') {
+                renderTeamTab(side);
+            }
+        }
+
+        function updatePlayerField(side, group, idx, field, value) {
+            const m = getCurrentMatch();
+            m[side][group][idx][field] = value;
+            saveCurrentMatch();
+            if (group === 'titulares') {
+                clearTimeout(window._pitchDebounce);
+                window._pitchDebounce = setTimeout(function() { renderTeamTab(side); }, 600);
+            }
+        }
+
+        function togglePlayerBool(side, group, idx, field) {
+            const m = getCurrentMatch();
+            m[side][group][idx][field] = !m[side][group][idx][field];
+            saveCurrentMatch();
+            renderTeamTab(side);
+        }
+
+        function incrementPlayerGoal(side, group, idx) {
+            const m = getCurrentMatch();
+            const p = m[side][group][idx];
+            p.gol = (p.gol || 0) + 1;
+            if (p.gol > 3) p.gol = 0;
+            saveCurrentMatch();
+            renderTeamTab(side);
+        }
+
+        function decrementPlayerGoal(e, side, group, idx) {
+            e.preventDefault();
+            const m = getCurrentMatch();
+            const p = m[side][group][idx];
+            p.gol = Math.max(0, (p.gol || 0) - 1);
+            saveCurrentMatch();
+            renderTeamTab(side);
+        }
+
+        // =========================================================================
+        // 8. PESTAÑA 4: ESTADÍSTICAS
+        // =========================================================================
+        function setActivePeriodFilter(period) {
+            activePeriodFilter = period;
+            ['all', '1T', '2T'].forEach(function(p) {
+                const btn = document.getElementById('period-btn-' + p);
+                if (!btn) return;
+                btn.className = p === period
+                    ? 'px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white'
+                    : 'px-2.5 py-1.5 rounded-lg text-slate-400';
+            });
+            renderStatsTab();
+        }
+
+        function renderStatsTab() {
+            const m = getCurrentMatch();
+            const container = document.getElementById('stats-rows-container');
+
+            container.innerHTML = STAT_METRICS.map(function(metric) {
+                const s = m.stats[metric.key];
+                const totL = s.local1T + s.local2T;
+                const totV = s.visit1T + s.visit2T;
+
+                const show1T = activePeriodFilter === 'all' || activePeriodFilter === '1T';
+                const show2T = activePeriodFilter === 'all' || activePeriodFilter === '2T';
+
+                return `
+                    <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="font-mono text-lg font-black text-sky-400 w-10 text-left">${totL}</span>
+                            <span class="text-[11px] font-extrabold tracking-wide text-slate-200 text-center flex items-center gap-1.5">
+                                <i class="fa-solid ${metric.icon} text-slate-400"></i> ${metric.label}
+                            </span>
+                            <span class="font-mono text-lg font-black text-amber-400 w-10 text-right">${totV}</span>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <div class="space-y-1.5 bg-slate-900/80 p-2 rounded-xl border border-slate-800/80">
+                                ${show1T ? `
+                                    <div class="flex items-center justify-between">
+                                        <span class="text-[10px] font-bold text-slate-400">1T</span>
+                                        <div class="flex items-center gap-1.5">
+                                            <button type="button" onclick="adjustStat('${metric.key}', 'local1T', -1)" class="w-8 h-8 rounded-lg bg-slate-800 active:bg-slate-700 text-slate-300 font-bold">-</button>
+                                            <span class="font-mono font-bold text-sm text-white w-6 text-center">${s.local1T}</span>
+                                            <button type="button" onclick="adjustStat('${metric.key}', 'local1T', 1)" class="w-8 h-8 rounded-lg bg-sky-600 active:bg-sky-500 text-white font-bold">+</button>
+                                        </div>
+                                    </div>
+                                ` : ''}
+                                ${show2T ? `
+                                    <div class="flex items-center justify-between">
+                                        <span class="text-[10px] font-bold text-slate-400">2T</span>
+                                        <div class="flex items-center gap-1.5">
+                                            <button type="button" onclick="adjustStat('${metric.key}', 'local2T', -1)" class="w-8 h-8 rounded-lg bg-slate-800 active:bg-slate-700 text-slate-300 font-bold">-</button>
+                                            <span class="font-mono font-bold text-sm text-white w-6 text-center">${s.local2T}</span>
+                                            <button type="button" onclick="adjustStat('${metric.key}', 'local2T', 1)" class="w-8 h-8 rounded-lg bg-sky-600 active:bg-sky-500 text-white font-bold">+</button>
+                                        </div>
+                                    </div>
+                                ` : ''}
+                            </div>
+
+                            <div class="space-y-1.5 bg-slate-900/80 p-2 rounded-xl border border-slate-800/80">
+                                ${show1T ? `
+                                    <div class="flex items-center justify-between">
+                                        <span class="text-[10px] font-bold text-slate-400">1T</span>
+                                        <div class="flex items-center gap-1.5">
+                                            <button type="button" onclick="adjustStat('${metric.key}', 'visit1T', -1)" class="w-8 h-8 rounded-lg bg-slate-800 active:bg-slate-700 text-slate-300 font-bold">-</button>
+                                            <span class="font-mono font-bold text-sm text-white w-6 text-center">${s.visit1T}</span>
+                                            <button type="button" onclick="adjustStat('${metric.key}', 'visit1T', 1)" class="w-8 h-8 rounded-lg bg-amber-600 active:bg-amber-500 text-white font-bold">+</button>
+                                        </div>
+                                    </div>
+                                ` : ''}
+                                ${show2T ? `
+                                    <div class="flex items-center justify-between">
+                                        <span class="text-[10px] font-bold text-slate-400">2T</span>
+                                        <div class="flex items-center gap-1.5">
+                                            <button type="button" onclick="adjustStat('${metric.key}', 'visit2T', -1)" class="w-8 h-8 rounded-lg bg-slate-800 active:bg-slate-700 text-slate-300 font-bold">-</button>
+                                            <span class="font-mono font-bold text-sm text-white w-6 text-center">${s.visit2T}</span>
+                                            <button type="button" onclick="adjustStat('${metric.key}', 'visit2T', 1)" class="w-8 h-8 rounded-lg bg-amber-600 active:bg-amber-500 text-white font-bold">+</button>
+                                        </div>
+                                    </div>
+                                ` : ''}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            updatePossessionUI();
+        }
+
+        function adjustStat(metricKey, field, delta) {
+            const m = getCurrentMatch();
+            const currentVal = m.stats[metricKey][field] || 0;
+            m.stats[metricKey][field] = Math.max(0, currentVal + delta);
+            saveCurrentMatch();
+            renderStatsTab();
+            if (metricKey === 'goles') {
+                updateHeaderAndScores();
+            }
+        }
+
+        function updatePossession(period, val) {
+            const m = getCurrentMatch();
+            const num = parseInt(val, 10);
+            if (period === '1T') m.posesion.local1T = num;
+            else m.posesion.local2T = num;
+            saveCurrentMatch();
+            updatePossessionUI();
+        }
+
+        function updatePossessionUI() {
+            const m = getCurrentMatch();
+            const l1 = m.posesion.local1T;
+            const v1 = 100 - l1;
+            const l2 = m.posesion.local2T;
+            const v2 = 100 - l2;
+            const totL = Math.round((l1 + l2) / 2);
+            const totV = 100 - totL;
+
+            document.getElementById('slider-pos-1t').value = l1;
+            document.getElementById('slider-pos-2t').value = l2;
+            document.getElementById('pos-1t-local-val').textContent = l1;
+            document.getElementById('pos-1t-visit-val').textContent = v1;
+            document.getElementById('pos-2t-local-val').textContent = l2;
+            document.getElementById('pos-2t-visit-val').textContent = v2;
+            document.getElementById('pos-tot-local-val').textContent = totL;
+            document.getElementById('pos-tot-visit-val').textContent = totV;
+            document.getElementById('pos-bar-local').style.width = totL + '%';
+
+            const liveL = document.getElementById('live-pos-local-pct');
+            const liveV = document.getElementById('live-pos-visit-pct');
+            if (liveL) liveL.textContent = totL + '%';
+            if (liveV) liveV.textContent = totV + '%';
+
+            const secReadout = document.getElementById('possession-seconds-readout');
+            if (secReadout) {
+                const totSecL = (m.posesion.secLocal1T || 0) + (m.posesion.secLocal2T || 0);
+                const totSecV = (m.posesion.secVisit1T || 0) + (m.posesion.secVisit2T || 0);
+                secReadout.textContent = 'Tiempo posesión: ' + totSecL + 's vs ' + totSecV + 's';
+            }
+        }
+
+        // =========================================================================
+        // 8B. ESCANEO DE PLANILLA DESDE FOTOTECA / CÁMARA
+        // =========================================================================
+        function compressImageToBase64(file, maxWidth, quality) {
+            maxWidth = maxWidth || 1400;
+            quality = quality || 0.85;
+            return new Promise(function(resolve, reject) {
+                const objectUrl = URL.createObjectURL(file);
+                const img = new Image();
+                img.onload = function() {
+                    try {
+                        const canvas = document.createElement('canvas');
+                        let width = img.naturalWidth || img.width;
+                        let height = img.naturalHeight || img.height;
+                        if (width > maxWidth) {
+                            height = Math.round((height * maxWidth) / width);
+                            width = maxWidth;
+                        }
+                        canvas.width = width;
+                        canvas.height = height;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, width, height);
+                        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+                        const base64 = dataUrl.split(',')[1];
+                        URL.revokeObjectURL(objectUrl);
+                        resolve({ base64: base64, dataUrl: dataUrl, mimeType: 'image/jpeg' });
+                    } catch (err) {
+                        URL.revokeObjectURL(objectUrl);
+                        reject(err);
+                    }
+                };
+                img.onerror = function() {
+                    URL.revokeObjectURL(objectUrl);
+                    const reader = new FileReader();
+                    reader.onload = function(e) {
+                        const dataUrl = e.target.result;
+                        const base64 = dataUrl.split(',')[1];
+                        const mimeType = file.type || 'image/jpeg';
+                        resolve({ base64: base64, dataUrl: dataUrl, mimeType: mimeType });
+                    };
+                    reader.onerror = function() { reject(new Error("El navegador no puede leer este formato de archivo")); };
+                    reader.readAsDataURL(file);
+                };
+                img.src = objectUrl;
+            });
+        }
+
+        async function fetchGeminiWithRetry(url, payload, maxRetries) {
+            maxRetries = maxRetries || 2;
+            let delay = 1000;
+            for (let attempt = 0; attempt <= maxRetries; attempt++) {
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    if (!response.ok) {
+                        const errBody = await response.text();
+                        throw new Error('Error API (' + response.status + '): ' + errBody.slice(0, 100));
+                    }
+                    return await response.json();
+                } catch (err) {
+                    if (attempt === maxRetries) throw err;
+                    await new Promise(function(res) { setTimeout(res, delay); });
+                    delay *= 2;
+                }
+            }
+        }
+
+        async function handleRosterImageUpload(event, side) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+
+            const statusBox = document.getElementById('scan-status-' + side);
+            const previewImg = document.getElementById('scan-preview-' + side);
+            const msgEl = document.getElementById('scan-msg-' + side);
+            const subEl = document.getElementById('scan-sub-' + side);
+
+            try {
+                const compressed = await compressImageToBase64(file);
+                if (statusBox && previewImg) {
+                    previewImg.src = compressed.dataUrl;
+                    statusBox.classList.remove('hidden');
+                    msgEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Analizando archivo de fototeca...';
+                    msgEl.className = 'text-xs font-bold text-emerald-400 flex items-center gap-2';
+                    subEl.textContent = 'Archivo: ' + file.name + ' (' + Math.round(file.size / 1024) + ' KB)';
+                }
+
+                if (!navigator.onLine) {
+                    msgEl.innerHTML = '<i class="fa-solid fa-wifi text-amber-400"></i> Imagen cargada sin internet';
+                    msgEl.className = 'text-xs font-bold text-amber-400 flex items-center gap-2';
+                    subEl.textContent = 'Conéctate a internet para extraer los nombres con IA o ingrésalos manualmente.';
+                    showToast('Imagen cargada sin conexión', 'warning');
+                    return;
+                }
+
+                const apiKey = appSettings.geminiApiKey || "";
+                if (!apiKey) {
+                    msgEl.innerHTML = '<i class="fa-solid fa-key text-amber-400"></i> Falta configurar la API Key de Gemini';
+                    msgEl.className = 'text-xs font-bold text-amber-400 flex items-center gap-2';
+                    subEl.textContent = 'Toca el botón de engranaje arriba a la derecha y pega tu API Key de Google Gemini.';
+                    showToast('Configura tu API Key de Gemini', 'warning');
+                    toggleSettingsModal(true);
+                    return;
+                }
+
+                const apiUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(apiKey);
+
+                const promptText = 'Analiza esta imagen de una planilla o lista de jugadores de fútbol. Extrae los datos del equipo visible en la imagen: nombreEquipo, dt, at, pf, formacion ("4-4-2", "4-3-3", "4-2-3-1", "3-5-2", "5-3-2", "4-1-4-1"), titulares (hasta 11 con num y nombre) y suplentes (hasta 5 con num y nombre). Si algún campo está vacío, déjalo como "".';
+
+                const payload = {
+                    contents: [{
+                        role: "user",
+                        parts: [
+                            { text: promptText },
+                            { inlineData: { mimeType: compressed.mimeType, data: compressed.base64 } }
+                        ]
+                    }],
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema: {
+                            type: "OBJECT",
+                            properties: {
+                                nombreEquipo: { type: "STRING" },
+                                dt: { type: "STRING" },
+                                at: { type: "STRING" },
+                                pf: { type: "STRING" },
+                                formacion: { type: "STRING" },
+                                titulares: {
+                                    type: "ARRAY",
+                                    items: {
+                                        type: "OBJECT",
+                                        properties: { num: { type: "STRING" }, nombre: { type: "STRING" } }
+                                    }
+                                },
+                                suplentes: {
+                                    type: "ARRAY",
+                                    items: {
+                                        type: "OBJECT",
+                                        properties: { num: { type: "STRING" }, nombre: { type: "STRING" } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+
+                const result = await fetchGeminiWithRetry(apiUrl, payload);
+                const rawText = result && result.candidates && result.candidates[0] && result.candidates[0].content && result.candidates[0].content.parts && result.candidates[0].content.parts[0] && result.candidates[0].content.parts[0].text;
+                if (!rawText) throw new Error("La IA no devolvió datos legibles");
+
+                const extracted = JSON.parse(rawText);
+                const m = getCurrentMatch();
+                const targetTeam = m[side];
+
+                if (extracted.nombreEquipo && extracted.nombreEquipo.trim()) {
+                    targetTeam.nombre = extracted.nombreEquipo.trim();
+                }
+                if (extracted.dt !== undefined) targetTeam.dt = extracted.dt.trim();
+                if (extracted.at !== undefined) targetTeam.at = extracted.at.trim();
+                if (extracted.pf !== undefined) targetTeam.pf = extracted.pf.trim();
+                if (extracted.formacion && FORMATIONS[extracted.formacion.trim()]) {
+                    targetTeam.formacion = extracted.formacion.trim();
+                }
+
+                if (Array.isArray(extracted.titulares)) {
+                    for (let i = 0; i < 11; i++) {
+                        const item = extracted.titulares[i];
+                        if (item) {
+                            if (item.num) targetTeam.titulares[i].num = String(item.num).trim();
+                            if (item.nombre) targetTeam.titulares[i].nombre = String(item.nombre).trim();
+                        }
+                    }
+                }
+
+                if (Array.isArray(extracted.suplentes)) {
+                    for (let i = 0; i < 5; i++) {
+                        const item = extracted.suplentes[i];
+                        if (item) {
+                            if (item.num) targetTeam.suplentes[i].num = String(item.num).trim();
+                            if (item.nombre) targetTeam.suplentes[i].nombre = String(item.nombre).trim();
+                        }
+                    }
+                }
+
+                saveCurrentMatch();
+                updateHeaderAndScores();
+                renderTeamTab(side);
+
+                const newStatusBox = document.getElementById('scan-status-' + side);
+                const newPreviewImg = document.getElementById('scan-preview-' + side);
+                const newMsgEl = document.getElementById('scan-msg-' + side);
+                const newSubEl = document.getElementById('scan-sub-' + side);
+                if (newStatusBox && newPreviewImg) {
+                    newPreviewImg.src = compressed.dataUrl;
+                    newStatusBox.classList.remove('hidden');
+                    newMsgEl.innerHTML = '<i class="fa-solid fa-circle-check"></i> ¡Nómina cargada desde fototeca!';
+                    newMsgEl.className = 'text-xs font-bold text-emerald-400 flex items-center gap-2';
+                    newSubEl.textContent = 'Verifica los dorsales y nombres extraídos; puedes editar cualquier campo.';
+                }
+
+                showToast('Nómina de ' + targetTeam.nombre + ' cargada con éxito', 'success');
+            } catch (err) {
+                console.error("Error escaneando planilla:", err);
+                if (msgEl && subEl) {
+                    msgEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation text-rose-400"></i> Error al leer archivo';
+                    msgEl.className = 'text-xs font-bold text-rose-400 flex items-center gap-2';
+                    subEl.textContent = err.message || 'Verifica tu API Key o intenta con otra imagen.';
+                }
+                showToast('No se pudo leer el archivo: ' + (err.message || 'Error'), 'error');
+            }
+        }
+
+        // =========================================================================
+        // 9. PESTAÑA 5: INCIDENCIAS
+        // =========================================================================
+        function addGoalEvent() {
+            const team = document.getElementById('goal-team-select').value;
+            let minuto = document.getElementById('goal-minute-input').value.trim();
+            const jugador = document.getElementById('goal-player-input').value.trim();
+
+            if (!minuto) {
+                minuto = getFormattedClockInfo(getCurrentMatch()).eventMinuteStr;
+            }
+            if (!jugador) {
+                showToast('Ingresa el jugador del gol', 'warning');
+                return;
+            }
+
+            const m = getCurrentMatch();
+            m.golesEventos.push({ id: 'g_' + Date.now(), team: team, minuto: minuto, jugador: jugador });
+
+            document.getElementById('goal-minute-input').value = '';
+            document.getElementById('goal-player-input').value = '';
+
+            saveCurrentMatch();
+            renderEventsTab();
+            showToast('Gol agregado a la planilla', 'success');
+        }
+
+        function removeGoalEvent(id) {
+            const m = getCurrentMatch();
+            m.golesEventos = m.golesEventos.filter(function(g) { return g.id !== id; });
+            saveCurrentMatch();
+            renderEventsTab();
+        }
+
+        function addSubEvent() {
+            const team = document.getElementById('sub-team-select').value;
+            let minuto = document.getElementById('sub-minute-input').value.trim();
+            const sale = document.getElementById('sub-out-input').value.trim();
+            const entra = document.getElementById('sub-in-input').value.trim();
+
+            if (!minuto) {
+                minuto = getFormattedClockInfo(getCurrentMatch()).eventMinuteStr;
+            }
+            if (!sale || !entra) {
+                showToast('Completa jugador que sale y jugador que entra', 'warning');
+                return;
+            }
+
+            const m = getCurrentMatch();
+            m.cambiosEventos.push({ id: 's_' + Date.now(), team: team, minuto: minuto, sale: sale, entra: entra });
+
+            document.getElementById('sub-minute-input').value = '';
+            document.getElementById('sub-out-input').value = '';
+            document.getElementById('sub-in-input').value = '';
+
+            saveCurrentMatch();
+            renderEventsTab();
+            showToast('Cambio registrado en planilla', 'success');
+        }
+
+        function removeSubEvent(id) {
+            const m = getCurrentMatch();
+            m.cambiosEventos = m.cambiosEventos.filter(function(s) { return s.id !== id; });
+            saveCurrentMatch();
+            renderEventsTab();
+        }
+
+        function renderEventsTab() {
+            const m = getCurrentMatch();
+            const goalsContainer = document.getElementById('goals-events-list');
+            const subsContainer = document.getElementById('subs-events-list');
+
+            if (m.golesEventos.length === 0) {
+                goalsContainer.innerHTML = '<p class="text-xs text-slate-500 text-center py-2">Sin goles registrados en el detalle.</p>';
+            } else {
+                goalsContainer.innerHTML = m.golesEventos.map(function(g) {
+                    return `
+                        <div class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
+                            <div class="flex items-center gap-2">
+                                <span class="px-2 py-0.5 rounded font-bold uppercase text-[10px] ${g.team === 'local' ? 'bg-sky-950 text-sky-400 border border-sky-800' : 'bg-amber-950 text-amber-400 border border-amber-800'}">
+                                    ${g.team === 'local' ? 'Local' : 'Visitante'}
+                                </span>
+                                <span class="font-mono font-black text-emerald-400">${escapeHtml(g.minuto)}'</span>
+                                <span class="font-semibold text-white">${escapeHtml(g.jugador)}</span>
+                            </div>
+                            <button type="button" onclick="removeGoalEvent('${g.id}')" class="text-slate-500 hover:text-rose-400 p-1">
+                                <i class="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            if (m.cambiosEventos.length === 0) {
+                subsContainer.innerHTML = '<p class="text-xs text-slate-500 text-center py-2">Sin cambios registrados en el detalle.</p>';
+            } else {
+                subsContainer.innerHTML = m.cambiosEventos.map(function(s) {
+                    return `
+                        <div class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="px-2 py-0.5 rounded font-bold uppercase text-[10px] ${s.team === 'local' ? 'bg-sky-950 text-sky-400 border border-sky-800' : 'bg-amber-950 text-amber-400 border border-amber-800'}">
+                                    ${s.team === 'local' ? 'Local' : 'Visitante'}
+                                </span>
+                                <span class="font-mono font-black text-sky-400">${escapeHtml(s.minuto)}'</span>
+                                <span class="text-rose-400"><i class="fa-solid fa-arrow-down text-[10px]"></i> ${escapeHtml(s.sale)}</span>
+                                <span class="text-emerald-400"><i class="fa-solid fa-arrow-up text-[10px]"></i> ${escapeHtml(s.entra)}</span>
+                            </div>
+                            <button type="button" onclick="removeSubEvent('${s.id}')" class="text-slate-500 hover:text-rose-400 p-1">
+                                <i class="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+                    `;
+                }).join('');
+            }
+        }
+
+        // =========================================================================
+        // 10. PESTAÑA 6: PLANILLA OFICIAL
+        // =========================================================================
+        function renderOfficialSheet() {
+            const m = getCurrentMatch();
+            const container = document.getElementById('official-sheet-print-area');
+            const scoreL = getComputedScore(m, 'local');
+            const scoreV = getComputedScore(m, 'visitante');
+
+            const renderTeamColumn = function(team, labelHeader) {
+                const lines = FORMATIONS[team.formacion] || [1, 4, 4, 2];
+                let idx = 0;
+                const slices = lines.map(function(c) {
+                    const s = team.titulares.slice(idx, idx + c);
+                    idx += c;
+                    return s;
+                }).reverse();
+
+                return `
+                    <div class="border border-black p-2">
+                        <div class="font-black text-xs border-b border-black pb-1 mb-1.5 uppercase">${escapeHtml(labelHeader)}</div>
+                        <div class="mb-1"><strong>EQUIPO:</strong> ${escapeHtml(team.nombre)}</div>
+                        <div class="mb-2"><strong>DT:</strong> ${escapeHtml(team.dt)}</div>
+
+                        <div class="border border-black h-40 mb-2 relative flex flex-col justify-between p-1.5 bg-gray-50">
+                            <div class="border-b border-black/40 w-full absolute top-1/2 left-0"></div>
+                            <div class="w-8 h-8 rounded-full border border-black/40 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"></div>
+                            ${slices.map(function(row) {
+                                return `<div class="flex justify-around items-center z-10">${row.map(function(p) {
+                                    return `<div class="border border-black bg-white px-1.5 py-0.5 text-[9px] font-bold min-w-[26px] text-center">${escapeHtml(p.num)}</div>`;
+                                }).join('')}</div>`;
+                            }).join('')}
+                        </div>
+
+                        <table class="w-full border-collapse text-[10px] mb-2">
+                            <thead>
+                                <tr class="border-b border-black">
+                                    <th class="text-left py-0.5">TITULARES</th>
+                                    <th class="w-8 text-center">CAMB</th>
+                                    <th class="w-8 text-center">GOL</th>
+                                    <th class="w-7 text-center">TA</th>
+                                    <th class="w-7 text-center">TR</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${team.titulares.map(function(p) {
+                                    return `
+                                        <tr class="border-b border-gray-300">
+                                            <td class="py-0.5">• <strong>${escapeHtml(p.num)}</strong> ${escapeHtml(p.nombre)}</td>
+                                            <td class="border border-black text-center font-bold">${p.camb ? 'X' : ''}</td>
+                                            <td class="border border-black text-center font-bold">${p.gol > 0 ? p.gol : ''}</td>
+                                            <td class="border border-black text-center font-bold">${p.ta ? 'X' : ''}</td>
+                                            <td class="border border-black text-center font-bold">${p.tr ? 'X' : ''}</td>
+                                        </tr>
+                                    `;
+                                }).join('')}
+                            </tbody>
+                        </table>
+
+                        <table class="w-full border-collapse text-[10px] mb-2">
+                            <thead>
+                                <tr class="border-b border-black">
+                                    <th class="text-left py-0.5">SUPLENTES:</th>
+                                    <th class="w-8 text-center">CAMB</th>
+                                    <th class="w-8 text-center">GOL</th>
+                                    <th class="w-7 text-center">TA</th>
+                                    <th class="w-7 text-center">TR</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${team.suplentes.map(function(p) {
+                                    return `
+                                        <tr class="border-b border-gray-300">
+                                            <td class="py-0.5">• <strong>${escapeHtml(p.num)}</strong> ${escapeHtml(p.nombre)}</td>
+                                            <td class="border border-black text-center font-bold">${p.camb ? 'X' : ''}</td>
+                                            <td class="border border-black text-center font-bold">${p.gol > 0 ? p.gol : ''}</td>
+                                            <td class="border border-black text-center font-bold">${p.ta ? 'X' : ''}</td>
+                                            <td class="border border-black text-center font-bold">${p.tr ? 'X' : ''}</td>
+                                        </tr>
+                                    `;
+                                }).join('')}
+                            </tbody>
+                        </table>
+
+                        <div class="text-[10px] space-y-0.5 pt-1 border-t border-black">
+                            <div class="font-bold">CUERPO TECNICO:</div>
+                            <div>DT: ${escapeHtml(team.dt)}</div>
+                            <div>AT: ${escapeHtml(team.at)}</div>
+                            <div>PF: ${escapeHtml(team.pf)}</div>
+                            <div class="pt-0.5"><strong>FORMACION:</strong> ${escapeHtml(team.formacion)}</div>
+                        </div>
+                    </div>
+                `;
+            };
+
+            const goalsLocalTxt = m.golesEventos.filter(function(g) { return g.team === 'local'; }).map(function(g) { return g.minuto + "' " + g.jugador; }).join(', ');
+            const goalsVisitTxt = m.golesEventos.filter(function(g) { return g.team === 'visitante'; }).map(function(g) { return g.minuto + "' " + g.jugador; }).join(', ');
+            const subsLocalTxt = m.cambiosEventos.filter(function(s) { return s.team === 'local'; }).map(function(s) { return s.minuto + "' (" + s.sale + " ↔ " + s.entra + ")"; }).join(', ');
+            const subsVisitTxt = m.cambiosEventos.filter(function(s) { return s.team === 'visitante'; }).map(function(s) { return s.minuto + "' (" + s.sale + " ↔ " + s.entra + ")"; }).join(', ');
+
+            const l1 = m.posesion.local1T;
+            const l2 = m.posesion.local2T;
+            const totPosL = Math.round((l1 + l2) / 2);
+
+            container.innerHTML = `
+                <div class="border border-black p-2 mb-1.5 flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <div class="font-black text-lg tracking-tight">DataPro</div>
+                        <div class="border-l border-black pl-2">
+                            <div class="font-black text-xs uppercase">${escapeHtml(m.torneo)}</div>
+                            <div class="text-[9px] font-bold">ANALYTICS COACH • PLANILLA OFICIAL</div>
+                        </div>
+                    </div>
+                    <div class="border border-black px-2 py-1 text-center">
+                        <div class="font-black text-[10px]">DataPro</div>
+                        <div class="text-[8px]">COACHING DATA</div>
+                    </div>
+                </div>
+
+                <div class="border border-black p-1.5 mb-2 text-[10px] space-y-1">
+                    <div class="flex flex-wrap justify-between gap-2">
+                        <span><strong>FECHA:</strong> ${escapeHtml(m.fecha)}</span>
+                        <span><strong>HORA:</strong> ${escapeHtml(m.hora)}</span>
+                        <span><strong>CANCHA:</strong> ${escapeHtml(m.cancha || '____________________')}</span>
+                        <span><strong>CATEGORIA:</strong> ${escapeHtml(m.categoria)}</span>
+                    </div>
+                    <div class="flex flex-wrap justify-between gap-2">
+                        <span><strong>TORNEO:</strong> ${escapeHtml(m.torneo)}</span>
+                        <span><strong>ARBITRO:</strong> ${escapeHtml(m.arbitro || '______________________________')}</span>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2 mb-2">
+                    ${renderTeamColumn(m.local, 'DataPro - ' + (m.torneo || 'COPA CIUDAD PEREIRA'))}
+                    ${renderTeamColumn(m.visitante, 'EQUIPO VISITANTE')}
+                </div>
+
+                <div class="bg-black text-white font-bold px-2 py-1 text-xs">
+                    DataPro - ${escapeHtml(m.torneo)} - Analytics Coach
+                </div>
+                <div class="border border-black p-2 mb-2">
+                    <table class="w-full text-[10px] border-collapse">
+                        <thead>
+                            <tr class="border-b border-black">
+                                <th class="text-left py-1">ESTADISTICA</th>
+                                <th class="text-center py-1">LOCAL (1T | 2T | TOTAL)</th>
+                                <th class="text-center py-1">VISITANTE (1T | 2T | TOTAL)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${STAT_METRICS.map(function(metric) {
+                                const s = m.stats[metric.key];
+                                const totL = s.local1T + s.local2T;
+                                const totV = s.visit1T + s.visit2T;
+                                return `
+                                    <tr class="border-b border-gray-200">
+                                        <td class="py-0.5 font-semibold">${metric.label}</td>
+                                        <td class="py-0.5 text-center font-mono">
+                                            <span class="inline-block border border-black px-2">${s.local1T}</span>
+                                            <span class="inline-block border border-black px-2">${s.local2T}</span>
+                                            <span class="inline-block border border-black px-2 font-black bg-gray-100">${totL}</span>
+                                        </td>
+                                        <td class="py-0.5 text-center font-mono">
+                                            <span class="inline-block border border-black px-2">${s.visit1T}</span>
+                                            <span class="inline-block border border-black px-2">${s.visit2T}</span>
+                                            <span class="inline-block border border-black px-2 font-black bg-gray-100">${totV}</span>
+                                        </td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                            <tr>
+                                <td class="py-0.5 font-semibold">POSESION %</td>
+                                <td class="py-0.5 text-center font-mono">
+                                    <span class="inline-block border border-black px-1.5">${l1}%</span>
+                                    <span class="inline-block border border-black px-1.5">${l2}%</span>
+                                    <span class="inline-block border border-black px-1.5 font-black bg-gray-100">${totPosL}%</span>
+                                </td>
+                                <td class="py-0.5 text-center font-mono">
+                                    <span class="inline-block border border-black px-1.5">${100 - l1}%</span>
+                                    <span class="inline-block border border-black px-1.5">${100 - l2}%</span>
+                                    <span class="inline-block border border-black px-1.5 font-black bg-gray-100">${100 - totPosL}%</span>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <div class="mt-2 pt-1.5 border-t border-black text-[10px] space-y-1">
+                        <div><strong>GOLES - MINUTO / JUGADOR:</strong></div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div><strong>LOCAL:</strong> ${escapeHtml(goalsLocalTxt || '_______________________')}</div>
+                            <div><strong>VISITANTE:</strong> ${escapeHtml(goalsVisitTxt || '_______________________')}</div>
+                        </div>
+                        <div><strong>CAMBIOS - MINUTO / SALE / ENTRA:</strong></div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div><strong>LOCAL:</strong> ${escapeHtml(subsLocalTxt || '_______________________')}</div>
+                            <div><strong>VISITANTE:</strong> ${escapeHtml(subsVisitTxt || '_______________________')}</div>
+                        </div>
+                        <div><strong>OBSERVACIONES:</strong> ${escapeHtml(m.observaciones || '_________________________________________________________________')}</div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-3 gap-3 mb-2 text-[10px] text-center">
+                    <div>
+                        <div class="h-12 border-b border-black flex items-center justify-center">
+                            ${m.firmas.dtLocal ? `<img src="${m.firmas.dtLocal}" class="max-h-11 object-contain" alt="Firma DT Local">` : ''}
+                        </div>
+                        <div class="font-bold mt-0.5">FIRMA DT LOCAL</div>
+                    </div>
+                    <div>
+                        <div class="h-12 border-b border-black flex items-center justify-center">
+                            ${m.firmas.dtVisitante ? `<img src="${m.firmas.dtVisitante}" class="max-h-11 object-contain" alt="Firma DT Visitante">` : ''}
+                        </div>
+                        <div class="font-bold mt-0.5">FIRMA DT VISITANTE</div>
+                    </div>
+                    <div>
+                        <div class="h-12 border-b border-black flex items-center justify-center">
+                            ${m.firmas.arbitro ? `<img src="${m.firmas.arbitro}" class="max-h-11 object-contain" alt="Firma Arbitro">` : ''}
+                        </div>
+                        <div class="font-bold mt-0.5">FIRMA ARBITRO</div>
+                    </div>
+                </div>
+
+                <div class="border-t-2 border-black pt-2 flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <div class="w-7 h-7 border border-black rounded flex items-center justify-center font-black text-xs">DP</div>
+                        <div class="font-black text-sm">DataPro - Analytics Coach</div>
+                    </div>
+                    <div class="font-black text-xs tracking-wide">
+                        MARCADOR FINAL: LOCAL <span class="border border-black px-2 py-0.5 mx-1 font-mono text-sm">${scoreL}</span> - <span class="border border-black px-2 py-0.5 mx-1 font-mono text-sm">${scoreV}</span> VISITANTE
+                    </div>
+                </div>
+            `;
+        }
+
+        // =========================================================================
+        // 11. RENDERIZADO GENERAL Y ARRANQUE SEGURO
+        // =========================================================================
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        function renderAllViews() {
+            const m = getCurrentMatch();
+            if (!m) return;
+
+            document.getElementById('field-fecha').value = m.fecha || '';
+            document.getElementById('field-hora').value = m.hora || '';
+            document.getElementById('field-cancha').value = m.cancha || '';
+            document.getElementById('field-categoria').value = m.categoria || '';
+            document.getElementById('field-torneo').value = m.torneo || 'COPA CIUDAD PEREIRA';
+            document.getElementById('field-arbitro').value = m.arbitro || '';
+            document.getElementById('field-observaciones').value = m.observaciones || '';
+            document.getElementById('auto-calc-goals').checked = !!m.autoCalcGoals;
+
+            updateHeaderAndScores();
+            renderClockAndPossessionLive();
+            renderTeamTab('local');
+            renderTeamTab('visitante');
+            renderStatsTab();
+            renderEventsTab();
+            renderOfficialSheet();
+            resizeAndRestoreAllCanvases();
+        }
+
+        document.addEventListener('DOMContentLoaded', function() {
+            try {
+                loadAppSettings();
+                loadLocalState();
+                initSignaturePads();
+                renderAllViews();
+                startClockTicker();
+            } catch (err) {
+                console.error("Error al iniciar interfaz:", err);
+            }
+            initFirebaseBackend();
+        });
+    </script>
+</body>
+</html>

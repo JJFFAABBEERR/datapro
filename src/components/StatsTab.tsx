@@ -1,0 +1,313 @@
+import React, { useState } from 'react';
+import { BarChart3, Minus, Pause, Play, Plus } from 'lucide-react';
+import type { MatchSheet, PossessionOwner, StatKey } from '../types';
+import { STAT_METRICS } from '../utils/matchHelpers';
+
+interface StatsTabProps {
+  match: MatchSheet;
+  onAdjustStat: (key: StatKey, field: 'local1T' | 'local2T' | 'visit1T' | 'visit2T', delta: number) => void;
+  onUpdatePossessionSlider: (period: '1T' | '2T', value: number) => void;
+  onSetPossessionOwner: (owner: PossessionOwner) => void;
+}
+
+export const StatsTab: React.FC<StatsTabProps> = ({
+  match,
+  onAdjustStat,
+  onUpdatePossessionSlider,
+  onSetPossessionOwner,
+}) => {
+  const [periodFilter, setPeriodFilter] = useState<'all' | '1T' | '2T'>('all');
+
+  const l1 = match.posesion.local1T;
+  const l2 = match.posesion.local2T;
+  const totL = Math.round((l1 + l2) / 2);
+  const totV = 100 - totL;
+  const totSecL = match.posesion.secLocal1T + match.posesion.secLocal2T;
+  const totSecV = match.posesion.secVisit1T + match.posesion.secVisit2T;
+  const owner = match.reloj.possessionOwner;
+
+  return (
+    <div className="space-y-4">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div>
+            <h2 className="text-sm font-bold text-emerald-400 flex items-center gap-2">
+              <BarChart3 className="w-4 h-4" />
+              Estadísticas del Partido
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              <span className="text-sky-400 font-semibold">{match.local.nombre}</span>
+              <span className="mx-1.5 text-slate-500">·</span>
+              <span className="text-amber-400 font-semibold">{match.visitante.nombre}</span>
+            </p>
+          </div>
+
+          <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-semibold">
+            {(['all', '1T', '2T'] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setPeriodFilter(p)}
+                className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  periodFilter === p
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {p === 'all' ? 'Todo' : p}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* Métricas */}
+          <div className="lg:col-span-7 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-2.5">
+            {STAT_METRICS.map((metric) => {
+              const s = match.stats[metric.key];
+              const sumL = s.local1T + s.local2T;
+              const sumV = s.visit1T + s.visit2T;
+              const show1T = periodFilter === 'all' || periodFilter === '1T';
+              const show2T = periodFilter === 'all' || periodFilter === '2T';
+
+              return (
+                <div
+                  key={metric.key}
+                  className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-lg font-bold text-sky-400 w-10 text-left tabular-nums">
+                      {sumL}
+                    </span>
+                    <span className="text-xs font-semibold text-slate-200 text-center">
+                      {metric.label}
+                    </span>
+                    <span className="font-mono text-lg font-bold text-amber-400 w-10 text-right tabular-nums">
+                      {sumV}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1.5 bg-slate-900/80 p-2 rounded-lg border border-slate-800">
+                      {show1T && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium text-slate-400">1T</span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-label={`${metric.label} local 1T restar`}
+                              onClick={() => onAdjustStat(metric.key, 'local1T', -1)}
+                              className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="font-mono font-bold text-sm text-white w-6 text-center tabular-nums">
+                              {s.local1T}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`${metric.label} local 1T sumar`}
+                              onClick={() => onAdjustStat(metric.key, 'local1T', 1)}
+                              className="w-9 h-9 rounded-lg bg-sky-600 hover:bg-sky-500 text-white flex items-center justify-center"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {show2T && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium text-slate-400">2T</span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-label={`${metric.label} local 2T restar`}
+                              onClick={() => onAdjustStat(metric.key, 'local2T', -1)}
+                              className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="font-mono font-bold text-sm text-white w-6 text-center tabular-nums">
+                              {s.local2T}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`${metric.label} local 2T sumar`}
+                              onClick={() => onAdjustStat(metric.key, 'local2T', 1)}
+                              className="w-9 h-9 rounded-lg bg-sky-600 hover:bg-sky-500 text-white flex items-center justify-center"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5 bg-slate-900/80 p-2 rounded-lg border border-slate-800">
+                      {show1T && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium text-slate-400">1T</span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-label={`${metric.label} visitante 1T restar`}
+                              onClick={() => onAdjustStat(metric.key, 'visit1T', -1)}
+                              className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="font-mono font-bold text-sm text-white w-6 text-center tabular-nums">
+                              {s.visit1T}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`${metric.label} visitante 1T sumar`}
+                              onClick={() => onAdjustStat(metric.key, 'visit1T', 1)}
+                              className="w-9 h-9 rounded-lg bg-amber-600 hover:bg-amber-500 text-white flex items-center justify-center"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {show2T && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium text-slate-400">2T</span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-label={`${metric.label} visitante 2T restar`}
+                              onClick={() => onAdjustStat(metric.key, 'visit2T', -1)}
+                              className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="font-mono font-bold text-sm text-white w-6 text-center tabular-nums">
+                              {s.visit2T}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`${metric.label} visitante 2T sumar`}
+                              onClick={() => onAdjustStat(metric.key, 'visit2T', 1)}
+                              className="w-9 h-9 rounded-lg bg-amber-600 hover:bg-amber-500 text-white flex items-center justify-center"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Posesión de balón */}
+          <div className="lg:col-span-5 bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-emerald-400">Posesión de Balón (%)</span>
+              <span className="text-xs font-mono text-slate-400 tabular-nums">
+                {totSecL}s · {totSecV}s
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => onSetPossessionOwner('local')}
+                className={`min-h-[56px] p-2 rounded-xl border text-xs font-bold flex flex-col items-center justify-center gap-1 transition-colors ${
+                  owner === 'local'
+                    ? 'bg-sky-600 border-sky-300 text-white'
+                    : 'bg-slate-900 border-slate-700 text-sky-400 hover:bg-slate-800'
+                }`}
+              >
+                <span className="flex items-center gap-1">
+                  <Play className="w-3 h-3" /> Local
+                </span>
+                <span className="text-[10px] font-normal opacity-80">Activo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSetPossessionOwner('neutral')}
+                className={`min-h-[56px] p-2 rounded-xl border text-xs font-bold flex flex-col items-center justify-center gap-1 transition-colors ${
+                  owner === 'neutral'
+                    ? 'bg-slate-700 border-slate-400 text-white'
+                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <span className="flex items-center gap-1">
+                  <Pause className="w-3 h-3" /> Pausa
+                </span>
+                <span className="text-[10px] font-normal opacity-80">Balón parado</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSetPossessionOwner('visitante')}
+                className={`min-h-[56px] p-2 rounded-xl border text-xs font-bold flex flex-col items-center justify-center gap-1 transition-colors ${
+                  owner === 'visitante'
+                    ? 'bg-amber-500 border-amber-200 text-slate-950'
+                    : 'bg-slate-900 border-slate-700 text-amber-400 hover:bg-slate-800'
+                }`}
+              >
+                <span className="flex items-center gap-1">
+                  <Play className="w-3 h-3" /> Visitante
+                </span>
+                <span className="text-[10px] font-normal opacity-80">Activo</span>
+              </button>
+            </div>
+
+            <div className="space-y-3 pt-1">
+              <div>
+                <div className="flex justify-between text-xs font-semibold mb-1.5 tabular-nums">
+                  <span className="text-sky-400">Local 1T: {l1}%</span>
+                  <span className="text-slate-400">1T</span>
+                  <span className="text-amber-400">Visitante 1T: {100 - l1}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={l1}
+                  onChange={(e) => onUpdatePossessionSlider('1T', Number(e.target.value))}
+                  className="w-full accent-emerald-500 h-2 bg-slate-800 rounded-lg cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs font-semibold mb-1.5 tabular-nums">
+                  <span className="text-sky-400">Local 2T: {l2}%</span>
+                  <span className="text-slate-400">2T</span>
+                  <span className="text-amber-400">Visitante 2T: {100 - l2}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={l2}
+                  onChange={(e) => onUpdatePossessionSlider('2T', Number(e.target.value))}
+                  className="w-full accent-emerald-500 h-2 bg-slate-800 rounded-lg cursor-pointer"
+                />
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-800 space-y-2">
+              <div className="flex justify-between text-xs font-bold tabular-nums">
+                <span className="text-sky-400">Total Local: {totL}%</span>
+                <span className="text-amber-400">Total Visitante: {totV}%</span>
+              </div>
+              <div className="w-full h-3.5 bg-amber-500 rounded-full overflow-hidden flex">
+                <div
+                  className="bg-sky-500 h-full transition-all duration-200"
+                  style={{ width: `${totL}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

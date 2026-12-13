@@ -1,0 +1,221 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerifiedEmail() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'defaultRoomCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'defaultRoomCode', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 200
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.defaultRoomCode is string && data.defaultRoomCode.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeam(t) {
+      return t is map
+        && t.keys().hasAll(['nombre', 'dt', 'at', 'pf', 'formacion', 'titulares', 'suplentes'])
+        && t.keys().hasOnly(['nombre', 'dt', 'at', 'pf', 'formacion', 'titulares', 'suplentes'])
+        && t.nombre is string && t.nombre.size() <= 120
+        && t.dt is string && t.dt.size() <= 120
+        && t.at is string && t.at.size() <= 120
+        && t.pf is string && t.pf.size() <= 120
+        && t.formacion is string && t.formacion.size() <= 20
+        && t.titulares is list && t.titulares.size() == 11 && t.titulares[0] is map
+        && t.suplentes is list && t.suplentes.size() == 5 && t.suplentes[0] is map;
+    }
+
+    function isValidStats(s) {
+      return s is map
+        && s.keys().hasAll(['goles', 'corners', 'cambios', 'llegadas', 'tirosPuerta', 'faltas', 'amarillas', 'rojas', 'fueraJuego'])
+        && s.keys().hasOnly(['goles', 'corners', 'cambios', 'llegadas', 'tirosPuerta', 'faltas', 'amarillas', 'rojas', 'fueraJuego'])
+        && s.goles is map
+        && s.corners is map
+        && s.cambios is map
+        && s.llegadas is map
+        && s.tirosPuerta is map
+        && s.faltas is map
+        && s.amarillas is map
+        && s.rojas is map
+        && s.fueraJuego is map;
+    }
+
+    function isValidPosesion(p) {
+      return p is map
+        && p.keys().hasAll(['local1T', 'local2T', 'secLocal1T', 'secVisit1T', 'secLocal2T', 'secVisit2T'])
+        && p.keys().hasOnly(['local1T', 'local2T', 'secLocal1T', 'secVisit1T', 'secLocal2T', 'secVisit2T'])
+        && p.local1T is number && p.local1T >= 0 && p.local1T <= 100
+        && p.local2T is number && p.local2T >= 0 && p.local2T <= 100
+        && p.secLocal1T is number && p.secLocal1T >= 0 && p.secLocal1T <= 10000
+        && p.secVisit1T is number && p.secVisit1T >= 0 && p.secVisit1T <= 10000
+        && p.secLocal2T is number && p.secLocal2T >= 0 && p.secLocal2T <= 10000
+        && p.secVisit2T is number && p.secVisit2T >= 0 && p.secVisit2T <= 10000;
+    }
+
+    function isValidReloj(r) {
+      return r is map
+        && r.keys().hasAll(['periodo', 'elapsed1T', 'elapsed2T', 'elapsedAdic', 'addedMinutes', 'running', 'possessionOwner'])
+        && r.keys().hasOnly(['periodo', 'elapsed1T', 'elapsed2T', 'elapsedAdic', 'addedMinutes', 'running', 'possessionOwner'])
+        && r.periodo in ['1T', '2T', 'ADICIONAL']
+        && r.elapsed1T is number && r.elapsed1T >= 0 && r.elapsed1T <= 10000
+        && r.elapsed2T is number && r.elapsed2T >= 0 && r.elapsed2T <= 10000
+        && r.elapsedAdic is number && r.elapsedAdic >= 0 && r.elapsedAdic <= 10000
+        && r.addedMinutes is number && r.addedMinutes >= 0 && r.addedMinutes <= 30
+        && r.running is bool
+        && r.possessionOwner in ['local', 'visitante', 'neutral'];
+    }
+
+    function isValidFirmas(f) {
+      return f is map
+        && f.keys().hasAll(['dtLocal', 'dtVisitante', 'arbitro'])
+        && f.keys().hasOnly(['dtLocal', 'dtVisitante', 'arbitro'])
+        && f.dtLocal is string && f.dtLocal.size() <= 80000
+        && f.dtVisitante is string && f.dtVisitante.size() <= 80000
+        && f.arbitro is string && f.arbitro.size() <= 80000;
+    }
+
+    function isValidMatch(data, userId, matchId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'roomCode', 'fecha', 'hora', 'cancha', 'categoria',
+          'torneo', 'arbitro', 'autoCalcGoals', 'manualScoreLocal', 'manualScoreVisit',
+          'local', 'visitante', 'stats', 'posesion', 'reloj',
+          'golesEventos', 'cambiosEventos', 'observaciones', 'firmas', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'roomCode', 'fecha', 'hora', 'cancha', 'categoria',
+          'torneo', 'arbitro', 'autoCalcGoals', 'manualScoreLocal', 'manualScoreVisit',
+          'local', 'visitante', 'stats', 'posesion', 'reloj',
+          'golesEventos', 'cambiosEventos', 'observaciones', 'firmas', 'createdAt', 'updatedAt'
+        ])
+        && data.id == matchId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.roomCode is string && data.roomCode.size() <= 64
+        && data.fecha is string && data.fecha.size() <= 20
+        && data.hora is string && data.hora.size() <= 10
+        && data.cancha is string && data.cancha.size() <= 120
+        && data.categoria is string && data.categoria.size() <= 60
+        && data.torneo is string && data.torneo.size() <= 120
+        && data.arbitro is string && data.arbitro.size() <= 120
+        && data.autoCalcGoals is bool
+        && data.manualScoreLocal is number && data.manualScoreLocal >= 0 && data.manualScoreLocal <= 99
+        && data.manualScoreVisit is number && data.manualScoreVisit >= 0 && data.manualScoreVisit <= 99
+        && isValidTeam(data.local)
+        && isValidTeam(data.visitante)
+        && isValidStats(data.stats)
+        && isValidPosesion(data.posesion)
+        && isValidReloj(data.reloj)
+        && data.golesEventos is list && data.golesEventos.size() <= 50
+        && (data.golesEventos.size() == 0 || (data.golesEventos.size() > 0 && data.golesEventos[0] is map))
+        && data.cambiosEventos is list && data.cambiosEventos.size() <= 30
+        && (data.cambiosEventos.size() == 0 || (data.cambiosEventos.size() > 0 && data.cambiosEventos[0] is map))
+        && data.observaciones is string && data.observaciones.size() <= 2000
+        && isValidFirmas(data.firmas)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMedia(data, userId, matchId, mediaId) {
+      return data.keys().hasAll(['id', 'ownerId', 'matchId', 'side', 'fileName', 'mimeType', 'dataUrl', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'matchId', 'side', 'fileName', 'mimeType', 'dataUrl', 'createdAt'])
+        && data.id == mediaId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.matchId == matchId
+        && isValidId(data.matchId)
+        && data.side in ['local', 'visitante']
+        && data.fileName is string && data.fileName.size() <= 160
+        && data.mimeType is string && data.mimeType.size() <= 64
+        && data.dataUrl is string && data.dataUrl.size() <= 250000
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'defaultRoomCode', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /matches/{matchId} {
+        allow get: if isValidId(userId) && isValidId(matchId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && isValidMatch(incoming(), userId, matchId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && isValidMatch(incoming(), userId, matchId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'roomCode', 'fecha', 'hora', 'cancha', 'categoria',
+            'torneo', 'arbitro', 'autoCalcGoals', 'manualScoreLocal', 'manualScoreVisit',
+            'local', 'visitante', 'stats', 'posesion', 'reloj',
+            'golesEventos', 'cambiosEventos', 'observaciones', 'firmas', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(matchId) && isOwner(userId);
+
+        match /media/{mediaId} {
+          allow get: if isValidId(userId) && isValidId(matchId) && isValidId(mediaId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(matchId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isValidId(userId)
+            && isValidId(matchId)
+            && isValidId(mediaId)
+            && isOwner(userId)
+            && isValidMedia(incoming(), userId, matchId, mediaId)
+            && incoming().createdAt == request.time;
+          allow delete: if isValidId(userId) && isValidId(matchId) && isValidId(mediaId) && isOwner(userId);
+        }
+      }
+    }
+  }
+}
