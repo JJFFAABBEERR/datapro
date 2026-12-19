@@ -61,12 +61,20 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+let enableNetworkInFlight: Promise<void> | null = null;
+
 export async function enableFirestoreNetwork(): Promise<void> {
-  try {
-    await enableNetwork(db);
-  } catch (err) {
-    console.warn('No se pudo reactivar la red de Firestore:', err);
+  if (enableNetworkInFlight) {
+    return enableNetworkInFlight;
   }
+  enableNetworkInFlight = enableNetwork(db)
+    .catch((err) => {
+      console.warn('No se pudo reactivar la red de Firestore:', err);
+    })
+    .finally(() => {
+      enableNetworkInFlight = null;
+    });
+  return enableNetworkInFlight;
 }
 
 export async function testConnection(): Promise<boolean> {

@@ -24,7 +24,7 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDocFromServer,
+  getDoc,
   onSnapshot,
   query,
   serverTimestamp,
@@ -118,6 +118,22 @@ function isTransientOfflineError(err: unknown): boolean {
   );
 }
 
+function isTransientStreamError(err: unknown): boolean {
+  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    msg.includes('target id already exists') ||
+    code === 'aborted' ||
+    code === 'cancelled'
+  );
+}
+
+function getFirestoreErrorCode(err: unknown): string {
+  return typeof err === 'object' && err !== null && 'code' in err
+    ? String((err as { code?: unknown }).code)
+    : '';
+}
+
 export default function App() {
   const initialState = useMemo(() => loadInitialMatches(), []);
 
@@ -191,7 +207,9 @@ export default function App() {
     try {
       const res = await fetch('/api/health', { cache: 'no-store' });
       if (res.ok) {
-        await enableFirestoreNetwork();
+        if (!isOnlineRef.current) {
+          await enableFirestoreNetwork();
+        }
         setIsOnline(true);
         isOnlineRef.current = true;
         return true;
@@ -275,12 +293,17 @@ export default function App() {
 
         let isCreate = true;
         try {
-          const existingSnap = await getDocFromServer(matchDocRef);
+          const existingSnap = await getDoc(matchDocRef);
           isCreate = !existingSnap.exists();
         } catch (err) {
           if (isTransientOfflineError(err)) {
             setIsOnline(false);
             isOnlineRef.current = false;
+            return;
+          }
+          if (isTransientStreamError(err)) {
+            console.warn('Error transitorio de stream en Firestore al leer partido:', err);
+            syncQueuedAgainRef.current = true;
             return;
           }
           try {
@@ -291,15 +314,35 @@ export default function App() {
           }
         }
 
-        const payload = buildFirestoreMatchPayload(matchData, currentUser.uid, isCreate, matchId);
+        let payload = buildFirestoreMatchPayload(matchData, currentUser.uid, isCreate, matchId);
 
         try {
           if (isCreate) {
             await setDoc(matchDocRef, payload);
           } else {
-            await updateDoc(matchDocRef, payload);
+            try {
+              await updateDoc(matchDocRef, payload);
+            } catch (updateErr) {
+              if (getFirestoreErrorCode(updateErr) === 'not-found') {
+                isCreate = true;
+                payload = buildFirestoreMatchPayload(matchData, currentUser.uid, true, matchId);
+                await setDoc(matchDocRef, payload);
+              } else {
+                throw updateErr;
+              }
+            }
           }
         } catch (err) {
+          if (isTransientOfflineError(err)) {
+            setIsOnline(false);
+            isOnlineRef.current = false;
+            return;
+          }
+          if (isTransientStreamError(err)) {
+            console.warn('Error transitorio de stream en Firestore al sincronizar partido:', err);
+            syncQueuedAgainRef.current = true;
+            return;
+          }
           console.error('Match sync failed payload shape:', {
             isCreate,
             matchId,
@@ -365,13 +408,31 @@ export default function App() {
     profileInFlightRef.current = true;
     const userPath = `users/${targetUser.uid}`;
     try {
-      await enableFirestoreNetwork();
+      if (!isOnlineRef.current) {
+        await enableFirestoreNetwork();
+      }
       const userRefDoc = doc(db, 'users', targetUser.uid);
-      const snap = await getDocFromServer(userRefDoc);
+      const snap = await getDoc(userRefDoc);
       if (!snap.exists()) {
-        await setDoc(userRefDoc, buildUserProfilePayload(targetUser, true));
+        try {
+          await setDoc(userRefDoc, buildUserProfilePayload(targetUser, true));
+        } catch (createErr) {
+          if (getFirestoreErrorCode(createErr) === 'already-exists') {
+            await updateDoc(userRefDoc, buildUserProfilePayload(targetUser, false));
+          } else {
+            throw createErr;
+          }
+        }
       } else {
-        await updateDoc(userRefDoc, buildUserProfilePayload(targetUser, false));
+        try {
+          await updateDoc(userRefDoc, buildUserProfilePayload(targetUser, false));
+        } catch (updateErr) {
+          if (getFirestoreErrorCode(updateErr) === 'not-found') {
+            await setDoc(userRefDoc, buildUserProfilePayload(targetUser, true));
+          } else {
+            throw updateErr;
+          }
+        }
       }
       setIsOnline(true);
       isOnlineRef.current = true;
@@ -391,6 +452,15 @@ export default function App() {
         setIsOnline(false);
         isOnlineRef.current = false;
         showToast('Sin conexión con la nube. Los cambios siguen guardándose en local.', 'warning');
+        return;
+      }
+      if (isTransientStreamError(err)) {
+        console.warn('Error transitorio de stream en Firestore al inicializar perfil:', err);
+        window.setTimeout(() => {
+          if (userRef.current?.uid === targetUser.uid && !profileReadyRef.current) {
+            void ensureUserProfile(targetUser);
+          }
+        }, 1200);
         return;
       }
       try {
@@ -475,6 +545,10 @@ export default function App() {
         });
       },
       (err) => {
+        if (isTransientOfflineError(err) || isTransientStreamError(err)) {
+          console.warn('Error transitorio en listener de partidos:', err);
+          return;
+        }
         try {
           handleFirestoreError(err, OperationType.LIST, matchesPath);
         } catch (structuredErr) {
@@ -509,6 +583,10 @@ export default function App() {
         setMediaItems(items);
       },
       (err) => {
+        if (isTransientOfflineError(err) || isTransientStreamError(err)) {
+          console.warn('Error transitorio en listener de multimedia:', err);
+          return;
+        }
         try {
           handleFirestoreError(err, OperationType.LIST, mediaPath);
         } catch (structuredErr) {
@@ -608,7 +686,9 @@ export default function App() {
     setIsSigningIn(true);
     try {
       await signInWithPopup(auth, googleProvider);
-      await enableFirestoreNetwork();
+      if (!isOnlineRef.current) {
+        await enableFirestoreNetwork();
+      }
       setIsOnline(true);
       isOnlineRef.current = true;
       showToast('Sesión iniciada. Sincronización en tiempo real activa.', 'success');
