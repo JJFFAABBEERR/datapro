@@ -48,13 +48,13 @@ service cloud.firestore {
           'id', 'ownerId', 'roomCode', 'fecha', 'hora', 'cancha', 'categoria',
           'torneo', 'arbitro', 'autoCalcGoals', 'manualScoreLocal', 'manualScoreVisit',
           'local', 'visitante', 'stats', 'posesion', 'reloj',
-          'golesEventos', 'cambiosEventos', 'penales', 'observaciones', 'firmas', 'createdAt', 'updatedAt'
+          'golesEventos', 'cambiosEventos', 'llegadasEventos', 'penales', 'observaciones', 'firmas', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'roomCode', 'fecha', 'hora', 'cancha', 'categoria',
           'torneo', 'arbitro', 'autoCalcGoals', 'manualScoreLocal', 'manualScoreVisit',
           'local', 'visitante', 'stats', 'posesion', 'reloj',
-          'golesEventos', 'cambiosEventos', 'penales', 'observaciones', 'firmas', 'createdAt', 'updatedAt'
+          'golesEventos', 'cambiosEventos', 'llegadasEventos', 'penales', 'observaciones', 'firmas', 'createdAt', 'updatedAt'
         ])
         && data.id == matchId
         && isValidId(data.id)
@@ -79,6 +79,8 @@ service cloud.firestore {
         && (data.golesEventos.size() == 0 || (data.golesEventos.size() > 0 && data.golesEventos[0] is map))
         && data.cambiosEventos is list && data.cambiosEventos.size() <= 30
         && (data.cambiosEventos.size() == 0 || (data.cambiosEventos.size() > 0 && data.cambiosEventos[0] is map))
+        && data.llegadasEventos is list && data.llegadasEventos.size() <= 150
+        && (data.llegadasEventos.size() == 0 || (data.llegadasEventos.size() > 0 && data.llegadasEventos[0] is map))
         && data.penales is map
         && data.observaciones is string && data.observaciones.size() <= 2000
         && data.firmas is map
@@ -139,7 +141,7 @@ service cloud.firestore {
             'roomCode', 'fecha', 'hora', 'cancha', 'categoria',
             'torneo', 'arbitro', 'autoCalcGoals', 'manualScoreLocal', 'manualScoreVisit',
             'local', 'visitante', 'stats', 'posesion', 'reloj',
-            'golesEventos', 'cambiosEventos', 'penales', 'observaciones', 'firmas', 'updatedAt'
+            'golesEventos', 'cambiosEventos', 'llegadasEventos', 'penales', 'observaciones', 'firmas', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(matchId) && isOwner(userId);
 

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type {
   MatchMediaItem,
+  PlayerCategory,
   PlayerEntry,
   ScanRosterResponse,
   SubEvent,
@@ -86,11 +87,19 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
   let idxCursor = 0;
   const lineSlices = lines
     .map((count) => {
-      const slice = team.titulares.slice(idxCursor, idxCursor + count);
+      const slice = team.titulares
+        .slice(idxCursor, idxCursor + count)
+        .map((player, offset) => ({ player, realIdx: idxCursor + offset }));
       idxCursor += count;
       return slice;
     })
     .reverse();
+
+  const cycleCategory = (current?: PlayerCategory): PlayerCategory => {
+    if (current === 'M') return 'P';
+    if (current === 'P') return '';
+    return 'M';
+  };
 
   const updateTeamField = (field: keyof Omit<TeamSheet, 'titulares' | 'suplentes'>, value: string) => {
     onChangeTeam({ ...team, [field]: value });
@@ -328,6 +337,26 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
           onChange={(e) => updatePlayer(group, idx, (prev) => ({ ...prev, nombre: e.target.value }))}
           className="flex-1 min-w-0 h-10 bg-slate-900 border border-slate-700 rounded-lg px-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
         />
+        <button
+          type="button"
+          title="Categoría: M (Menor) / P (Profesional)"
+          aria-label={`Categoría jugador ${p.nombre || p.num}`}
+          onClick={() =>
+            updatePlayer(group, idx, (prev) => ({
+              ...prev,
+              categoria: cycleCategory(prev.categoria),
+            }))
+          }
+          className={`w-9 h-10 rounded-lg font-mono font-extrabold text-xs flex items-center justify-center shrink-0 transition-colors border ${
+            p.categoria === 'M'
+              ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+              : p.categoria === 'P'
+                ? 'bg-violet-500/25 border-violet-400 text-violet-200'
+                : 'bg-slate-900 border-slate-800 text-slate-500 hover:text-slate-200'
+          }`}
+        >
+          {p.categoria || '—'}
+        </button>
         <button
           type="button"
           title={
@@ -712,7 +741,7 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
 
         {/* Pizarra Táctica */}
         <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-bold text-emerald-400 flex items-center gap-2">
               <span
                 className="w-3 h-3 rounded-full border border-white/60 inline-block"
@@ -720,36 +749,63 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
               />
               Pizarra Táctica · {team.formacion}
             </span>
-            <span className="text-slate-400">11 titulares</span>
+            <span className="text-[11px] text-slate-400">
+              Toca dorsal: <strong className="text-cyan-300">M</strong> Menor ·{' '}
+              <strong className="text-violet-300">P</strong> Prof.
+            </span>
           </div>
           <div className="soccer-pitch rounded-xl h-72 flex flex-col justify-between py-3 px-2 overflow-hidden">
             <div className="absolute inset-x-0 top-1/2 border-t border-white/50 pointer-events-none" />
             <div className="w-16 h-16 rounded-full border border-white/50 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none" />
             {lineSlices.map((row, rIdx) => (
               <div key={rIdx} className="flex justify-around items-center w-full z-10">
-                {row.map((p, pIdx) => (
-                  <div key={pIdx} className="flex flex-col items-center relative">
-                    <div
-                      style={{
-                        backgroundColor: uniformColor,
-                        color: uniformTextColor,
-                        borderColor: uniformTextColor === '#0f172a' ? '#0f172a' : '#ffffff',
-                      }}
-                      className={`w-8 h-8 rounded-full border-2 flex items-center justify-center font-mono font-bold text-xs shadow ${
-                        p.camb ? 'opacity-75 ring-2 ring-sky-400' : ''
-                      }`}
-                    >
-                      {p.num || '?'}
+                {row.map(({ player: p, realIdx }) => (
+                  <button
+                    key={`pitch-${realIdx}`}
+                    type="button"
+                    title="Toca para marcar M (Menor), P (Profesional) o quitar"
+                    onClick={() =>
+                      updatePlayer('titulares', realIdx, (prev) => ({
+                        ...prev,
+                        categoria: cycleCategory(prev.categoria),
+                      }))
+                    }
+                    className="flex flex-col items-center relative group cursor-pointer focus:outline-none"
+                  >
+                    <div className="relative flex items-center">
+                      <div
+                        style={{
+                          backgroundColor: uniformColor,
+                          color: uniformTextColor,
+                          borderColor: uniformTextColor === '#0f172a' ? '#0f172a' : '#ffffff',
+                        }}
+                        className={`min-w-[34px] h-8 px-1.5 rounded-full border-2 flex items-center justify-center gap-0.5 font-mono font-bold text-xs shadow transition-transform group-hover:scale-105 ${
+                          p.camb ? 'opacity-80 ring-2 ring-sky-400' : ''
+                        }`}
+                      >
+                        <span>{p.num || '?'}</span>
+                        {p.categoria && (
+                          <span
+                            className={`px-1 rounded text-[9px] font-black leading-tight ${
+                              p.categoria === 'M'
+                                ? 'bg-cyan-400 text-slate-950'
+                                : 'bg-violet-500 text-white'
+                            }`}
+                          >
+                            {p.categoria}
+                          </span>
+                        )}
+                      </div>
+                      {p.gol > 0 && (
+                        <span className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-emerald-500 border border-slate-950 text-[9px] font-mono font-bold text-white flex items-center justify-center">
+                          {p.gol}
+                        </span>
+                      )}
                     </div>
-                    {p.gol > 0 && (
-                      <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 border border-slate-950 text-[9px] font-mono font-bold text-white flex items-center justify-center">
-                        {p.gol}
-                      </span>
-                    )}
                     <span className="mt-0.5 px-1.5 py-0.5 bg-slate-950/90 text-white text-[10px] font-medium rounded max-w-[74px] truncate">
                       {p.nombre || 'Titular'}
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
             ))}
@@ -763,6 +819,7 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
           <div className="flex items-center justify-between text-xs pb-1 border-b border-slate-800">
             <h3 className="font-bold text-white">Titulares (11)</h3>
             <div className="flex gap-1.5 text-[10px] font-bold text-slate-400">
+              <span className="w-9 text-center text-cyan-300">M/P</span>
               <span className="w-10 text-center">CAMB</span>
               <span className="w-11 text-center text-emerald-400">GOL</span>
               <span className="w-10 text-center text-amber-400">TA</span>
@@ -778,6 +835,7 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
           <div className="flex items-center justify-between text-xs pb-1 border-b border-slate-800">
             <h3 className="font-bold text-slate-200">Suplentes ({team.suplentes.length})</h3>
             <div className="flex gap-1.5 text-[10px] font-bold text-slate-400">
+              <span className="w-9 text-center text-cyan-300">M/P</span>
               <span className="w-10 text-center">CAMB</span>
               <span className="w-11 text-center text-emerald-400">GOL</span>
               <span className="w-10 text-center text-amber-400">TA</span>

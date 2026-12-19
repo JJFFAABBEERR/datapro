@@ -128,7 +128,8 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                               type="button"
                               aria-label={`${metric.label} local 1T sumar`}
                               onClick={() => onAdjustStat(metric.key, 'local1T', 1)}
-                              className="w-9 h-9 rounded-lg bg-sky-600 hover:bg-sky-500 text-white flex items-center justify-center"
+                              style={{ backgroundColor: localColor, color: localText }}
+                              className="w-9 h-9 rounded-lg border border-white/25 hover:brightness-110 flex items-center justify-center transition"
                             >
                               <Plus className="w-3.5 h-3.5" />
                             </button>
@@ -154,7 +155,8 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                               type="button"
                               aria-label={`${metric.label} local 2T sumar`}
                               onClick={() => onAdjustStat(metric.key, 'local2T', 1)}
-                              className="w-9 h-9 rounded-lg bg-sky-600 hover:bg-sky-500 text-white flex items-center justify-center"
+                              style={{ backgroundColor: localColor, color: localText }}
+                              className="w-9 h-9 rounded-lg border border-white/25 hover:brightness-110 flex items-center justify-center transition"
                             >
                               <Plus className="w-3.5 h-3.5" />
                             </button>
@@ -183,7 +185,8 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                               type="button"
                               aria-label={`${metric.label} visitante 1T sumar`}
                               onClick={() => onAdjustStat(metric.key, 'visit1T', 1)}
-                              className="w-9 h-9 rounded-lg bg-amber-600 hover:bg-amber-500 text-white flex items-center justify-center"
+                              style={{ backgroundColor: visitColor, color: visitText }}
+                              className="w-9 h-9 rounded-lg border border-white/25 hover:brightness-110 flex items-center justify-center transition"
                             >
                               <Plus className="w-3.5 h-3.5" />
                             </button>
@@ -209,7 +212,8 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                               type="button"
                               aria-label={`${metric.label} visitante 2T sumar`}
                               onClick={() => onAdjustStat(metric.key, 'visit2T', 1)}
-                              className="w-9 h-9 rounded-lg bg-amber-600 hover:bg-amber-500 text-white flex items-center justify-center"
+                              style={{ backgroundColor: visitColor, color: visitText }}
+                              className="w-9 h-9 rounded-lg border border-white/25 hover:brightness-110 flex items-center justify-center transition"
                             >
                               <Plus className="w-3.5 h-3.5" />
                             </button>

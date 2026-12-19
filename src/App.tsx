@@ -1586,7 +1586,11 @@ export default function App() {
                         type="button"
                         aria-label="Sumar gol local"
                         onClick={() => adjustMainScore('local', 1)}
-                        className="w-9 h-9 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold"
+                        style={{
+                          backgroundColor: localUniformColor,
+                          color: localUniformText,
+                        }}
+                        className="w-9 h-9 rounded-lg border border-white/25 hover:opacity-90 font-bold"
                       >
                         +
                       </button>
@@ -1627,7 +1631,11 @@ export default function App() {
                         type="button"
                         aria-label="Sumar gol visitante"
                         onClick={() => adjustMainScore('visitante', 1)}
-                        className="w-9 h-9 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold"
+                        style={{
+                          backgroundColor: visitUniformColor,
+                          color: visitUniformText,
+                        }}
+                        className="w-9 h-9 rounded-lg border border-white/25 hover:opacity-90 font-bold"
                       >
                         +
                       </button>
@@ -2051,6 +2059,91 @@ export default function App() {
                     cambios: nextCambiosStat,
                   },
                   cambiosEventos: remainingSubs,
+                };
+              })
+            }
+            onAddArrival={(arrival) => {
+              updateCurrentMatch((m) => {
+                const periodField = inferStatPeriodField(
+                  arrival.team,
+                  arrival.minuto,
+                  m.reloj.periodo
+                );
+                const nextStats = { ...m.stats };
+                let nextManualLocal = m.manualScoreLocal;
+                let nextManualVisit = m.manualScoreVisit;
+
+                for (const key of arrival.statKeys ?? []) {
+                  nextStats[key] = {
+                    ...nextStats[key],
+                    [periodField]: (nextStats[key][periodField] || 0) + 1,
+                  };
+                  if (key === 'goles' && !m.autoCalcGoals) {
+                    if (arrival.team === 'local') {
+                      nextManualLocal += 1;
+                    } else {
+                      nextManualVisit += 1;
+                    }
+                  }
+                }
+
+                return {
+                  ...m,
+                  manualScoreLocal: nextManualLocal,
+                  manualScoreVisit: nextManualVisit,
+                  stats: nextStats,
+                  llegadasEventos: [
+                    ...m.llegadasEventos,
+                    { id: `ll_${Date.now()}`, ...arrival },
+                  ],
+                };
+              });
+              showToast(`${arrival.accion} registrada en el partido.`, 'success');
+            }}
+            onRemoveArrival={(id) =>
+              updateCurrentMatch((m) => {
+                const removed = m.llegadasEventos.find((ev) => ev.id === id);
+                if (!removed) return m;
+
+                const side = removed.team;
+                const primaryField = inferStatPeriodField(side, removed.minuto, m.reloj.periodo);
+                const fallbackField =
+                  side === 'local'
+                    ? primaryField === 'local1T'
+                      ? 'local2T'
+                      : 'local1T'
+                    : primaryField === 'visit1T'
+                      ? 'visit2T'
+                      : 'visit1T';
+
+                const nextStats = { ...m.stats };
+                let nextManualLocal = m.manualScoreLocal;
+                let nextManualVisit = m.manualScoreVisit;
+
+                for (const key of removed.statKeys ?? []) {
+                  const pair = { ...nextStats[key] };
+                  if (pair[primaryField] > 0) {
+                    pair[primaryField] -= 1;
+                  } else if (pair[fallbackField] > 0) {
+                    pair[fallbackField] -= 1;
+                  }
+                  nextStats[key] = pair;
+
+                  if (key === 'goles' && !m.autoCalcGoals) {
+                    if (side === 'local') {
+                      nextManualLocal = Math.max(0, nextManualLocal - 1);
+                    } else {
+                      nextManualVisit = Math.max(0, nextManualVisit - 1);
+                    }
+                  }
+                }
+
+                return {
+                  ...m,
+                  manualScoreLocal: nextManualLocal,
+                  manualScoreVisit: nextManualVisit,
+                  stats: nextStats,
+                  llegadasEventos: m.llegadasEventos.filter((ev) => ev.id !== id),
                 };
               })
             }

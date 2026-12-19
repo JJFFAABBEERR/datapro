@@ -1,6 +1,8 @@
 import type { User } from 'firebase/auth';
 import { serverTimestamp } from 'firebase/firestore';
 import type {
+  ArrivalCategory,
+  ArrivalOutcome,
   MatchSheet,
   MatchStats,
   PlayerEntry,
@@ -9,6 +11,67 @@ import type {
   TeamSheet,
   TeamSide,
 } from '../types';
+
+export interface ArrivalActionDef {
+  label: string;
+  dotColor: string;
+  defaultOutcome: ArrivalOutcome;
+  statKeys?: StatKey[];
+}
+
+export const ARRIVAL_CATEGORIES: ArrivalCategory[] = [
+  'Ataque',
+  'Defensa',
+  'Disciplina',
+  'Portería',
+  'Balón Parado',
+  'VAR',
+];
+
+export const ARRIVAL_ACTION_CATALOG: Record<ArrivalCategory, ArrivalActionDef[]> = {
+  Ataque: [
+    { label: 'Gol', dotColor: '#10b981', defaultOutcome: 'exito', statKeys: ['llegadas', 'goles'] },
+    { label: 'Remate al Arco', dotColor: '#2563eb', defaultOutcome: 'exito', statKeys: ['llegadas', 'tirosPuerta'] },
+    { label: 'Remate Fuera', dotColor: '#64748b', defaultOutcome: 'fallo', statKeys: ['llegadas'] },
+    { label: 'Pase Completado', dotColor: '#22c55e', defaultOutcome: 'exito' },
+    { label: 'Pase Fallado', dotColor: '#ef4444', defaultOutcome: 'fallo' },
+    { label: 'Centro', dotColor: '#8b5cf6', defaultOutcome: 'exito', statKeys: ['llegadas'] },
+    { label: 'Regate', dotColor: '#f59e0b', defaultOutcome: 'exito' },
+    { label: 'Asistencia', dotColor: '#14b8a6', defaultOutcome: 'exito' },
+  ],
+  Defensa: [
+    { label: 'Intercepción', dotColor: '#10b981', defaultOutcome: 'exito' },
+    { label: 'Despeje', dotColor: '#38bdf8', defaultOutcome: 'exito' },
+    { label: 'Entrada / Quite', dotColor: '#22c55e', defaultOutcome: 'exito' },
+    { label: 'Bloqueo', dotColor: '#8b5cf6', defaultOutcome: 'exito' },
+    { label: 'Duelo Perdido', dotColor: '#ef4444', defaultOutcome: 'fallo' },
+  ],
+  Disciplina: [
+    { label: 'Falta Cometida', dotColor: '#f59e0b', defaultOutcome: 'fallo', statKeys: ['faltas'] },
+    { label: 'Falta Recibida', dotColor: '#38bdf8', defaultOutcome: 'exito' },
+    { label: 'Tarjeta Amarilla', dotColor: '#eab308', defaultOutcome: 'fallo', statKeys: ['amarillas'] },
+    { label: 'Tarjeta Roja', dotColor: '#ef4444', defaultOutcome: 'fallo', statKeys: ['rojas'] },
+    { label: 'Fuera de Juego', dotColor: '#64748b', defaultOutcome: 'neutral', statKeys: ['fueraJuego'] },
+  ],
+  Portería: [
+    { label: 'Atajada', dotColor: '#10b981', defaultOutcome: 'exito' },
+    { label: 'Salida / Centro', dotColor: '#38bdf8', defaultOutcome: 'exito' },
+    { label: 'Saque de Meta', dotColor: '#64748b', defaultOutcome: 'neutral' },
+    { label: 'Penal Atajado', dotColor: '#22c55e', defaultOutcome: 'exito' },
+  ],
+  'Balón Parado': [
+    { label: 'Tiro de Esquina', dotColor: '#8b5cf6', defaultOutcome: 'exito', statKeys: ['corners'] },
+    { label: 'Tiro Libre', dotColor: '#2563eb', defaultOutcome: 'exito', statKeys: ['llegadas'] },
+    { label: 'Saque de Banda', dotColor: '#64748b', defaultOutcome: 'neutral' },
+    { label: 'Penal a Favor', dotColor: '#10b981', defaultOutcome: 'exito', statKeys: ['llegadas'] },
+  ],
+  VAR: [
+    { label: 'Revisión Gol', dotColor: '#8b5cf6', defaultOutcome: 'neutral' },
+    { label: 'Revisión Penal', dotColor: '#f59e0b', defaultOutcome: 'neutral' },
+    { label: 'Revisión Tarjeta Roja', dotColor: '#ef4444', defaultOutcome: 'neutral' },
+    { label: 'Decisión Confirmada', dotColor: '#10b981', defaultOutcome: 'exito' },
+  ],
+};
 
 export const SUB_WINDOWS: Array<{ value: SubWindow; label: string; hint: string }> = [
   { value: 'V1', label: 'V1', hint: 'Ventana 1' },
@@ -81,7 +144,7 @@ export function getUniformColorLabel(hex: string): string {
 }
 
 function createPlayer(num: string): PlayerEntry {
-  return { num, nombre: '', camb: false, gol: 0, ta: false, tr: false };
+  return { num, nombre: '', categoria: '', camb: false, gol: 0, ta: false, tr: false };
 }
 
 export function createBlankTeam(defaultName: string, defaultColor = '#0284c7'): TeamSheet {
@@ -149,6 +212,7 @@ export function createBlankMatch(roomCode = 'copa-pereira-2026'): MatchSheet {
     },
     golesEventos: [],
     cambiosEventos: [],
+    llegadasEventos: [],
     penales: {
       habilitado: false,
       primerCobrador: 'local',
@@ -173,9 +237,11 @@ function clampStr(val: unknown, maxLen: number): string {
 }
 
 function sanitizePlayer(p: Partial<PlayerEntry> | undefined, fallbackNum: string): PlayerEntry {
+  const cat = p?.categoria === 'M' || p?.categoria === 'P' ? p.categoria : '';
   return {
     num: clampStr(p?.num ?? fallbackNum, 10),
     nombre: clampStr(p?.nombre ?? '', 100),
+    categoria: cat,
     camb: Boolean(p?.camb),
     gol: clampInt(p?.gol ?? 0, 0, 20),
     ta: Boolean(p?.ta),
@@ -291,6 +357,32 @@ export function ensureMatchSchema(raw: Partial<MatchSheet> | undefined): MatchSh
           };
         })
       : [],
+    llegadasEventos: Array.isArray(raw.llegadasEventos)
+      ? raw.llegadasEventos.slice(0, 150).map((ev, i) => {
+          const validCat: ArrivalCategory = ARRIVAL_CATEGORIES.includes(
+            ev?.categoria as ArrivalCategory
+          )
+            ? (ev.categoria as ArrivalCategory)
+            : 'Ataque';
+          const validOutcome: ArrivalOutcome =
+            ev?.resultado === 'fallo' || ev?.resultado === 'neutral' ? ev.resultado : 'exito';
+          const validStats = Array.isArray(ev?.statKeys)
+            ? ev.statKeys.filter((k): k is StatKey =>
+                STAT_METRICS.some((m) => m.key === k)
+              )
+            : undefined;
+          return {
+            id: clampStr(ev?.id ?? `ll_${i}`, 64),
+            team: ev?.team === 'visitante' ? 'visitante' : 'local',
+            minuto: clampStr(ev?.minuto ?? '', 20),
+            categoria: validCat,
+            accion: clampStr(ev?.accion ?? 'Llegada', 60),
+            jugador: clampStr(ev?.jugador ?? '', 120),
+            resultado: validOutcome,
+            ...(validStats && validStats.length > 0 ? { statKeys: validStats } : {}),
+          };
+        })
+      : [],
     penales: {
       habilitado: Boolean(raw.penales?.habilitado),
       primerCobrador: raw.penales?.primerCobrador === 'visitante' ? 'visitante' : 'local',
@@ -348,6 +440,7 @@ export function buildFirestoreMatchPayload(
     },
     golesEventos: clean.golesEventos,
     cambiosEventos: clean.cambiosEventos,
+    llegadasEventos: clean.llegadasEventos,
     penales: clean.penales,
     observaciones: clean.observaciones,
     firmas: clean.firmas,

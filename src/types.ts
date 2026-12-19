@@ -11,6 +11,15 @@ export type ClockPeriod = '1T' | '2T' | 'ADICIONAL';
 export type PossessionOwner = 'local' | 'visitante' | 'neutral';
 export type PenaltyResult = 'pendiente' | 'gol' | 'fallado';
 export type SubWindow = 'V1' | 'V2' | 'V3' | 'VT' | 'VE';
+export type PlayerCategory = '' | 'M' | 'P';
+export type ArrivalCategory =
+  | 'Ataque'
+  | 'Defensa'
+  | 'Disciplina'
+  | 'Portería'
+  | 'Balón Parado'
+  | 'VAR';
+export type ArrivalOutcome = 'exito' | 'fallo' | 'neutral';
 
 export type StatKey =
   | 'goles'
@@ -26,6 +35,7 @@ export type StatKey =
 export interface PlayerEntry {
   num: string;
   nombre: string;
+  categoria?: PlayerCategory;
   camb: boolean;
   gol: number;
   ta: boolean;
@@ -88,6 +98,17 @@ export interface SubEvent {
   entra: string;
 }
 
+export interface ArrivalEvent {
+  id: string;
+  team: TeamSide;
+  minuto: string;
+  categoria: ArrivalCategory;
+  accion: string;
+  jugador: string;
+  resultado: ArrivalOutcome;
+  statKeys?: StatKey[];
+}
+
 export interface SignaturesState {
   dtLocal: string;
   dtVisitante: string;
@@ -129,6 +150,7 @@ export interface MatchSheet {
   reloj: ClockState;
   golesEventos: GoalEvent[];
   cambiosEventos: SubEvent[];
+  llegadasEventos: ArrivalEvent[];
   penales: PenaltyShootoutState;
   observaciones: string;
   firmas: SignaturesState;

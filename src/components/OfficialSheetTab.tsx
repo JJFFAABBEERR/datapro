@@ -99,6 +99,7 @@ export const OfficialSheetTab: React.FC<OfficialSheetTabProps> = ({ match }) => 
                   className="border border-black bg-white px-1.5 py-0.5 text-[9px] font-bold min-w-[26px] text-center"
                 >
                   {p.num}
+                  {p.categoria ? ` ${p.categoria}` : ''}
                 </div>
               ))}
             </div>
@@ -119,7 +120,8 @@ export const OfficialSheetTab: React.FC<OfficialSheetTabProps> = ({ match }) => 
             {team.titulares.map((p, i) => (
               <tr key={i} className="border-b border-gray-300">
                 <td className="py-0.5">
-                  • <strong>{p.num}</strong> {p.nombre}
+                  • <strong>{p.num}</strong>
+                  {p.categoria ? <span className="font-bold"> ({p.categoria})</span> : ''} {p.nombre}
                 </td>
                 <td className="border border-black text-center font-bold">
                   {p.camb ? 'X' : ''}
@@ -152,7 +154,8 @@ export const OfficialSheetTab: React.FC<OfficialSheetTabProps> = ({ match }) => 
             {team.suplentes.map((p, i) => (
               <tr key={i} className="border-b border-gray-300">
                 <td className="py-0.5">
-                  • <strong>{p.num}</strong> {p.nombre}
+                  • <strong>{p.num}</strong>
+                  {p.categoria ? <span className="font-bold"> ({p.categoria})</span> : ''} {p.nombre}
                 </td>
                 <td className="border border-black text-center font-bold">
                   {p.camb ? 'X' : ''}
