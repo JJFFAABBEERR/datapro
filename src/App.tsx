@@ -32,7 +32,14 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
+import {
+  auth,
+  db,
+  enableFirestoreNetwork,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+} from './firebase';
 import type {
   ClockPeriod,
   MatchMediaItem,
@@ -98,6 +105,19 @@ function loadInitialMatches(): {
   }
 }
 
+function isTransientOfflineError(err: unknown): boolean {
+  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    msg.includes('client is offline') ||
+    msg.includes('failed to get document because the client is offline') ||
+    msg.includes('network-request-failed') ||
+    msg.includes('fetch')
+  );
+}
+
 export default function App() {
   const initialState = useMemo(() => loadInitialMatches(), []);
 
@@ -111,6 +131,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [profileReady, setProfileReady] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -136,15 +157,18 @@ export default function App() {
   const syncDebounceRef = useRef<number | null>(null);
   const syncInFlightRef = useRef(false);
   const syncQueuedAgainRef = useRef(false);
+  const profileInFlightRef = useRef(false);
   const matchesRef = useRef(matchesMap);
   const pendingRef = useRef(pendingSyncIds);
   const userRef = useRef(user);
   const profileReadyRef = useRef(profileReady);
+  const isOnlineRef = useRef(isOnline);
 
   matchesRef.current = matchesMap;
   pendingRef.current = pendingSyncIds;
   userRef.current = user;
   profileReadyRef.current = profileReady;
+  isOnlineRef.current = isOnline;
 
   if (fatalError) {
     throw fatalError;
@@ -156,12 +180,30 @@ export default function App() {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       toastTimerRef.current = window.setTimeout(() => {
         setToast((prev) => ({ ...prev, visible: false }));
-      }, 3200);
+      }, tone === 'error' ? 6000 : 3200);
     },
     []
   );
 
   const currentMatch = matchesMap[activeMatchId] || Object.values(matchesMap)[0];
+
+  const verifyConnectivity = useCallback(async (): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      if (res.ok) {
+        await enableFirestoreNetwork();
+        setIsOnline(true);
+        isOnlineRef.current = true;
+        return true;
+      }
+    } catch {
+      // Ignore fetch failure; check navigator.onLine below
+    }
+    const online = typeof navigator !== 'undefined' ? navigator.onLine : false;
+    setIsOnline(online);
+    isOnlineRef.current = online;
+    return online;
+  }, []);
 
   // Persist local state
   useEffect(() => {
@@ -174,14 +216,20 @@ export default function App() {
     }
   }, [matchesMap, activeMatchId, pendingSyncIds]);
 
-  // Online/offline listeners
+  // Online/offline listeners & initial connectivity check
   useEffect(() => {
-    const onOnline = () => {
+    if (!navigator.onLine) {
+      void verifyConnectivity();
+    }
+    const onOnline = async () => {
+      await enableFirestoreNetwork();
       setIsOnline(true);
+      isOnlineRef.current = true;
       showToast('Conexión restaurada. Sincronizando cambios...', 'success');
     };
     const onOffline = () => {
       setIsOnline(false);
+      isOnlineRef.current = false;
       showToast('Sin conexión. Tus cambios se guardan localmente.', 'warning');
     };
     window.addEventListener('online', onOnline);
@@ -190,13 +238,13 @@ export default function App() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [showToast]);
+  }, [showToast, verifyConnectivity]);
 
   // Sync queued matches to Firestore (serialized via syncInFlightRef)
   const processSyncQueue = useCallback(async () => {
     const currentUser = userRef.current;
     if (
-      !navigator.onLine ||
+      !isOnlineRef.current ||
       !currentUser ||
       !profileReadyRef.current ||
       pendingRef.current.size === 0
@@ -230,6 +278,11 @@ export default function App() {
           const existingSnap = await getDocFromServer(matchDocRef);
           isCreate = !existingSnap.exists();
         } catch (err) {
+          if (isTransientOfflineError(err)) {
+            setIsOnline(false);
+            isOnlineRef.current = false;
+            return;
+          }
           try {
             handleFirestoreError(err, OperationType.GET, matchPath);
           } catch (structuredErr) {
@@ -250,18 +303,25 @@ export default function App() {
           console.error('Match sync failed payload shape:', {
             isCreate,
             matchId,
+            idMatches: payload.id === matchId,
+            ownerMatches: payload.ownerId === currentUser.uid,
             keysCount: Object.keys(payload).length,
             roomCodeLen: String(payload.roomCode ?? '').length,
             fechaLen: String(payload.fecha ?? '').length,
             horaLen: String(payload.hora ?? '').length,
-            localFormacion: (payload.local as { formacion?: string })?.formacion,
-            visitFormacion: (payload.visitante as { formacion?: string })?.formacion,
-            localTitularesLen: (payload.local as { titulares?: unknown[] })?.titulares?.length,
-            localSuplentesLen: (payload.local as { suplentes?: unknown[] })?.suplentes?.length,
-            visitTitularesLen: (payload.visitante as { titulares?: unknown[] })?.titulares?.length,
-            visitSuplentesLen: (payload.visitante as { suplentes?: unknown[] })?.suplentes?.length,
-            reloj: payload.reloj,
-            posesion: payload.posesion,
+            canchaLen: String(payload.cancha ?? '').length,
+            categoriaLen: String(payload.categoria ?? '').length,
+            torneoLen: String(payload.torneo ?? '').length,
+            arbitroLen: String(payload.arbitro ?? '').length,
+            observacionesLen: String(payload.observaciones ?? '').length,
+            autoCalcGoals: payload.autoCalcGoals,
+            manualScoreLocal: payload.manualScoreLocal,
+            manualScoreVisit: payload.manualScoreVisit,
+            firmasLens: {
+              dtLocal: String((payload.firmas as { dtLocal?: string })?.dtLocal ?? '').length,
+              dtVisitante: String((payload.firmas as { dtVisitante?: string })?.dtVisitante ?? '').length,
+              arbitro: String((payload.firmas as { arbitro?: string })?.arbitro ?? '').length,
+            },
             golesEventosLen: (payload.golesEventos as unknown[])?.length,
             cambiosEventosLen: (payload.cambiosEventos as unknown[])?.length,
           });
@@ -300,6 +360,49 @@ export default function App() {
     }
   }, []);
 
+  const ensureUserProfile = useCallback(async (targetUser: User) => {
+    if (profileInFlightRef.current) return;
+    profileInFlightRef.current = true;
+    const userPath = `users/${targetUser.uid}`;
+    try {
+      await enableFirestoreNetwork();
+      const userRefDoc = doc(db, 'users', targetUser.uid);
+      const snap = await getDocFromServer(userRefDoc);
+      if (!snap.exists()) {
+        await setDoc(userRefDoc, buildUserProfilePayload(targetUser, true));
+      } else {
+        await updateDoc(userRefDoc, buildUserProfilePayload(targetUser, false));
+      }
+      setIsOnline(true);
+      isOnlineRef.current = true;
+      setProfileReady(true);
+      profileReadyRef.current = true;
+      setPendingSyncIds((prev) => {
+        const next = new Set(prev);
+        Object.keys(matchesRef.current).forEach((id) => {
+          if (!matchesRef.current[id].hasRemoteRecord) {
+            next.add(id);
+          }
+        });
+        return next;
+      });
+    } catch (err) {
+      if (isTransientOfflineError(err)) {
+        setIsOnline(false);
+        isOnlineRef.current = false;
+        showToast('Sin conexión con la nube. Los cambios siguen guardándose en local.', 'warning');
+        return;
+      }
+      try {
+        handleFirestoreError(err, OperationType.WRITE, userPath);
+      } catch (structuredErr) {
+        setFatalError(structuredErr as Error);
+      }
+    } finally {
+      profileInFlightRef.current = false;
+    }
+  }, [showToast]);
+
   // Auth listener & User profile initialization
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
@@ -310,41 +413,21 @@ export default function App() {
       setAuthReady(true);
 
       if (nextUser) {
-        const userPath = `users/${nextUser.uid}`;
-        try {
-          const userRefDoc = doc(db, 'users', nextUser.uid);
-          const snap = await getDocFromServer(userRefDoc);
-          if (!snap.exists()) {
-            await setDoc(userRefDoc, buildUserProfilePayload(nextUser, true));
-          } else {
-            await updateDoc(userRefDoc, buildUserProfilePayload(nextUser, false));
-          }
-          setProfileReady(true);
-          profileReadyRef.current = true;
-          // Queue all local unsynced matches upon sign-in
-          setPendingSyncIds((prev) => {
-            const next = new Set(prev);
-            Object.keys(matchesRef.current).forEach((id) => {
-              if (!matchesRef.current[id].hasRemoteRecord) {
-                next.add(id);
-              }
-            });
-            return next;
-          });
-        } catch (err) {
-          try {
-            handleFirestoreError(err, OperationType.WRITE, userPath);
-          } catch (structuredErr) {
-            setFatalError(structuredErr as Error);
-          }
-        }
+        await ensureUserProfile(nextUser);
       } else {
         setMediaItems([]);
       }
     });
 
     return () => unsub();
-  }, []);
+  }, [ensureUserProfile]);
+
+  // Retry user profile initialization when online
+  useEffect(() => {
+    if (isOnline && user && !profileReady) {
+      void ensureUserProfile(user);
+    }
+  }, [isOnline, user, profileReady, ensureUserProfile]);
 
   // Trigger sync when profile is ready and online
   useEffect(() => {
@@ -521,12 +604,33 @@ export default function App() {
 
   // Auth handlers
   const handleGoogleSignIn = async () => {
+    if (isSigningIn) return;
+    setIsSigningIn(true);
     try {
       await signInWithPopup(auth, googleProvider);
+      await enableFirestoreNetwork();
+      setIsOnline(true);
+      isOnlineRef.current = true;
       showToast('Sesión iniciada. Sincronización en tiempo real activa.', 'success');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'No se pudo iniciar sesión.';
+      console.error('Google Sign-In error:', err);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      let msg = err instanceof Error ? err.message : 'No se pudo iniciar sesión.';
+      if (code === 'auth/popup-blocked') {
+        msg = 'El navegador bloqueó la ventana de Google. Habilita ventanas emergentes (popups) e intenta de nuevo.';
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        msg = 'Inicio de sesión cancelado. Toca "Conectar Google" para intentarlo de nuevo.';
+      } else if (code === 'auth/unauthorized-domain') {
+        msg = `Este dominio (${window.location.hostname}) no está autorizado en Firebase Auth.`;
+      } else if (code === 'auth/network-request-failed') {
+        msg = 'Error de red al conectar con Google. Revisa tu conexión e intenta de nuevo.';
+      }
       showToast(msg, 'error');
+    } finally {
+      setIsSigningIn(false);
     }
   };
 
@@ -875,10 +979,20 @@ export default function App() {
               onClick={() => {
                 if (!user) {
                   void handleGoogleSignIn();
-                } else {
-                  void processSyncQueue();
-                  showToast('Sincronización actualizada.', 'success');
+                  return;
                 }
+                void (async () => {
+                  const ok = await verifyConnectivity();
+                  if (!ok) {
+                    showToast('Sin acceso a internet en este momento.', 'warning');
+                    return;
+                  }
+                  if (!profileReadyRef.current && userRef.current) {
+                    await ensureUserProfile(userRef.current);
+                  }
+                  await processSyncQueue();
+                  showToast('Sincronización en línea actualizada.', 'success');
+                })();
               }}
               className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
             >
@@ -892,7 +1006,7 @@ export default function App() {
                   <CloudOff className="w-3.5 h-3.5 text-slate-400" />
                   <span className="text-slate-300 hidden sm:inline">Solo local</span>
                 </>
-              ) : isSyncing || pendingSyncIds.size > 0 ? (
+              ) : isSyncing || pendingSyncIds.size > 0 || !profileReady ? (
                 <>
                   <RefreshCw className="w-3.5 h-3.5 text-sky-400 animate-spin" />
                   <span className="text-sky-300 hidden sm:inline">Sincronizando</span>
@@ -908,11 +1022,12 @@ export default function App() {
             {authReady && !user ? (
               <button
                 type="button"
+                disabled={isSigningIn}
                 onClick={() => void handleGoogleSignIn()}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                <span>Conectar Google</span>
+                <span>{isSigningIn ? 'Conectando...' : 'Conectar Google'}</span>
               </button>
             ) : (
               user && (

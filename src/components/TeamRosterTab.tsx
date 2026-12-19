@@ -104,17 +104,6 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
         detail: `Archivo: ${file.name} (${Math.round(file.size / 1024)} KB)`,
       });
 
-      if (!navigator.onLine) {
-        setScanState({
-          status: 'error',
-          previewUrl: compressed.dataUrl,
-          message: 'Sin conexión a internet',
-          detail: 'Conéctate para analizar la planilla automáticamente o ingresa los datos manualmente.',
-        });
-        onNotify('Imagen cargada sin conexión a internet.', 'warning');
-        return;
-      }
-
       const response = await fetch('/api/scan-roster', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

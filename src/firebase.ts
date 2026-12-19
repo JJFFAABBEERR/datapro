@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, enableNetwork, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
@@ -59,6 +59,14 @@ export function handleFirestoreError(
   };
   console.error('Firestore Error:', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
+}
+
+export async function enableFirestoreNetwork(): Promise<void> {
+  try {
+    await enableNetwork(db);
+  } catch (err) {
+    console.warn('No se pudo reactivar la red de Firestore:', err);
+  }
 }
 
 export async function testConnection(): Promise<boolean> {
