@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Shield,
   Shirt,
+  Target,
   Timer,
   TriangleAlert,
   WifiOff,
@@ -58,12 +59,14 @@ import {
   formatPlayerLabel,
   getComputedScore,
   getFormattedClockInfo,
+  getPenaltyScore,
   inferStatPeriodField,
 } from './utils/matchHelpers';
 import { SignaturePad } from './components/SignaturePad';
 import { TeamRosterTab } from './components/TeamRosterTab';
 import { StatsTab } from './components/StatsTab';
 import { EventsTab } from './components/EventsTab';
+import { PenaltiesTab } from './components/PenaltiesTab';
 import { OfficialSheetTab } from './components/OfficialSheetTab';
 import { MatchesModal } from './components/MatchesModal';
 import { ConfirmModal } from './components/ConfirmModal';
@@ -989,6 +992,9 @@ export default function App() {
 
   const scoreLocal = currentMatch ? getComputedScore(currentMatch, 'local') : 0;
   const scoreVisit = currentMatch ? getComputedScore(currentMatch, 'visitante') : 0;
+  const hasPenalties = Boolean(currentMatch && (currentMatch.penales?.cobros?.length ?? 0) > 0);
+  const penLocal = currentMatch ? getPenaltyScore(currentMatch, 'local') : 0;
+  const penVisit = currentMatch ? getPenaltyScore(currentMatch, 'visitante') : 0;
   const clockInfo = currentMatch
     ? getFormattedClockInfo(currentMatch)
     : { mmss: '00:00', mins: 0, secs: 0, eventMinuteStr: "1' 1T" };
@@ -1003,6 +1009,7 @@ export default function App() {
     { key: 'visitante', label: 'Visitante', icon: <Shirt className="w-4 h-4" /> },
     { key: 'estadisticas', label: 'Stats', icon: <BarChart3 className="w-4 h-4" /> },
     { key: 'incidencias', label: 'Eventos', icon: <Timer className="w-4 h-4" /> },
+    { key: 'penales', label: 'Penales', icon: <Target className="w-4 h-4" /> },
     { key: 'planilla', label: 'Planilla', icon: <FileText className="w-4 h-4" /> },
   ];
 
@@ -1202,6 +1209,11 @@ export default function App() {
                     <span className="text-sky-400">{scoreLocal}</span>
                     <span className="text-slate-500">-</span>
                     <span className="text-amber-400">{scoreVisit}</span>
+                    {hasPenalties && (
+                      <span className="text-[11px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-1.5 py-0.5 rounded">
+                        PEN {penLocal}-{penVisit}
+                      </span>
+                    )}
                   </div>
                   <span className="text-xs font-bold text-amber-400 truncate max-w-[130px] text-right">
                     {currentMatch.visitante.nombre || 'VISITANTE'}
@@ -1815,7 +1827,20 @@ export default function App() {
           />
         )}
 
-        {/* Tab 6: Planilla Oficial */}
+        {/* Tab 6: Definición por Penales */}
+        {currentMatch && activeTab === 'penales' && (
+          <PenaltiesTab
+            match={currentMatch}
+            onUpdatePenalties={(nextPenales) =>
+              updateCurrentMatch((m) => ({
+                ...m,
+                penales: nextPenales,
+              }))
+            }
+          />
+        )}
+
+        {/* Tab 7: Planilla Oficial */}
         {currentMatch && activeTab === 'planilla' && <OfficialSheetTab match={currentMatch} />}
       </main>
 
@@ -1824,7 +1849,7 @@ export default function App() {
         aria-label="Navegación móvil"
         className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 no-print"
       >
-        <div className="h-full grid grid-cols-6">
+        <div className="h-full grid grid-cols-7">
           {navItems.map((item) => {
             const active = activeTab === item.key;
             return (
@@ -1832,14 +1857,16 @@ export default function App() {
                 key={item.key}
                 type="button"
                 onClick={() => setActiveTab(item.key)}
-                className={`flex flex-col items-center justify-center gap-1 border-t-2 transition-colors ${
+                className={`flex flex-col items-center justify-center gap-1 border-t-2 transition-colors px-0.5 ${
                   active
                     ? 'text-emerald-400 border-emerald-400 bg-slate-900/60'
                     : 'text-slate-400 border-transparent hover:text-slate-200'
                 }`}
               >
                 {item.icon}
-                <span className="text-[10px] font-semibold">{item.label}</span>
+                <span className="text-[9px] sm:text-[10px] leading-tight font-semibold truncate max-w-full">
+                  {item.label}
+                </span>
               </button>
             );
           })}

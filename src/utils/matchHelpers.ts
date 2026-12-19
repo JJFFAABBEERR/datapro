@@ -98,6 +98,11 @@ export function createBlankMatch(roomCode = 'copa-pereira-2026'): MatchSheet {
     },
     golesEventos: [],
     cambiosEventos: [],
+    penales: {
+      habilitado: false,
+      primerCobrador: 'local',
+      cobros: [],
+    },
     observaciones: '',
     firmas: {
       dtLocal: '',
@@ -219,6 +224,20 @@ export function ensureMatchSchema(raw: Partial<MatchSheet> | undefined): MatchSh
           entra: clampStr(s?.entra ?? '', 120),
         }))
       : [],
+    penales: {
+      habilitado: Boolean(raw.penales?.habilitado),
+      primerCobrador: raw.penales?.primerCobrador === 'visitante' ? 'visitante' : 'local',
+      cobros: Array.isArray(raw.penales?.cobros)
+        ? raw.penales.cobros.slice(0, 100).map((k, i) => ({
+            id: clampStr(k?.id ?? `pk_${i}`, 64),
+            team: k?.team === 'visitante' ? 'visitante' : 'local',
+            ronda: clampInt(k?.ronda ?? 1, 1, 50),
+            jugador: clampStr(k?.jugador ?? '', 120),
+            resultado:
+              k?.resultado === 'gol' || k?.resultado === 'fallado' ? k.resultado : 'pendiente',
+          }))
+        : [],
+    },
     observaciones: clampStr(raw.observaciones ?? '', 2000),
     firmas: {
       dtLocal: clampStr(raw.firmas?.dtLocal ?? '', 80000),
@@ -262,6 +281,7 @@ export function buildFirestoreMatchPayload(
     },
     golesEventos: clean.golesEventos,
     cambiosEventos: clean.cambiosEventos,
+    penales: clean.penales,
     observaciones: clean.observaciones,
     firmas: clean.firmas,
     updatedAt: serverTimestamp(),
@@ -297,6 +317,12 @@ export function getComputedScore(match: MatchSheet, side: TeamSide): number {
     return side === 'local' ? g.local1T + g.local2T : g.visit1T + g.visit2T;
   }
   return side === 'local' ? match.manualScoreLocal : match.manualScoreVisit;
+}
+
+export function getPenaltyScore(match: MatchSheet, side: TeamSide): number {
+  return (match.penales?.cobros ?? []).filter(
+    (k) => k.team === side && k.resultado === 'gol'
+  ).length;
 }
 
 export function getFormattedClockInfo(match: MatchSheet) {

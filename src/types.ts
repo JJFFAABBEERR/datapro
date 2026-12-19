@@ -1,7 +1,15 @@
 export type TeamSide = 'local' | 'visitante';
-export type TabKey = 'datos' | 'local' | 'visitante' | 'estadisticas' | 'incidencias' | 'planilla';
+export type TabKey =
+  | 'datos'
+  | 'local'
+  | 'visitante'
+  | 'estadisticas'
+  | 'incidencias'
+  | 'penales'
+  | 'planilla';
 export type ClockPeriod = '1T' | '2T' | 'ADICIONAL';
 export type PossessionOwner = 'local' | 'visitante' | 'neutral';
+export type PenaltyResult = 'pendiente' | 'gol' | 'fallado';
 
 export type StatKey =
   | 'goles'
@@ -83,6 +91,20 @@ export interface SignaturesState {
   arbitro: string;
 }
 
+export interface PenaltyKick {
+  id: string;
+  team: TeamSide;
+  ronda: number;
+  jugador: string;
+  resultado: PenaltyResult;
+}
+
+export interface PenaltyShootoutState {
+  habilitado: boolean;
+  primerCobrador: TeamSide;
+  cobros: PenaltyKick[];
+}
+
 export interface MatchSheet {
   id: string;
   ownerId?: string;
@@ -104,6 +126,7 @@ export interface MatchSheet {
   reloj: ClockState;
   golesEventos: GoalEvent[];
   cambiosEventos: SubEvent[];
+  penales: PenaltyShootoutState;
   observaciones: string;
   firmas: SignaturesState;
   hasRemoteRecord?: boolean;

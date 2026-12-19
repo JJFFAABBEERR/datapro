@@ -1,7 +1,7 @@
 import React from 'react';
 import { Printer } from 'lucide-react';
-import type { MatchSheet, TeamSheet } from '../types';
-import { FORMATIONS, getComputedScore, STAT_METRICS } from '../utils/matchHelpers';
+import type { MatchSheet, PenaltyKick, TeamSheet } from '../types';
+import { FORMATIONS, getComputedScore, getPenaltyScore, STAT_METRICS } from '../utils/matchHelpers';
 
 interface OfficialSheetTabProps {
   match: MatchSheet;
@@ -10,6 +10,22 @@ interface OfficialSheetTabProps {
 export const OfficialSheetTab: React.FC<OfficialSheetTabProps> = ({ match }) => {
   const scoreL = getComputedScore(match, 'local');
   const scoreV = getComputedScore(match, 'visitante');
+  const penCobros = match.penales?.cobros ?? [];
+  const hasPenalties = penCobros.length > 0;
+  const penL = getPenaltyScore(match, 'local');
+  const penV = getPenaltyScore(match, 'visitante');
+
+  const penaltyRounds = React.useMemo(() => {
+    const map = new Map<number, { local?: PenaltyKick; visitante?: PenaltyKick }>();
+    penCobros.forEach((kick) => {
+      const entry = map.get(kick.ronda) || {};
+      entry[kick.team] = kick;
+      map.set(kick.ronda, entry);
+    });
+    return Array.from(map.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([ronda, entry]) => ({ ronda, ...entry }));
+  }, [penCobros]);
 
   const goalsLocalTxt = match.golesEventos
     .filter((g) => g.team === 'local')
@@ -307,6 +323,63 @@ export const OfficialSheetTab: React.FC<OfficialSheetTabProps> = ({ match }) => 
             </div>
           </div>
 
+          {hasPenalties && (
+            <div className="border border-black p-2 mb-2 text-[10px]">
+              <div className="flex items-center justify-between border-b border-black pb-1 mb-1.5 font-bold uppercase">
+                <span>
+                  DEFINICIÓN POR PENALES (INICIÓ:{' '}
+                  {match.penales?.primerCobrador === 'visitante'
+                    ? match.visitante.nombre || 'VISITANTE'
+                    : match.local.nombre || 'LOCAL'}
+                  )
+                </span>
+                <span className="font-mono">
+                  LOCAL {penL} - {penV} VISITANTE
+                </span>
+              </div>
+              <table className="w-full border-collapse text-[9.5px]">
+                <thead>
+                  <tr className="border-b border-black bg-gray-100">
+                    <th className="border border-black px-1.5 py-0.5 text-center w-12">RONDA</th>
+                    <th className="border border-black px-1.5 py-0.5 text-left">
+                      LOCAL ({match.local.nombre || 'LOCAL'})
+                    </th>
+                    <th className="border border-black px-1.5 py-0.5 text-center w-16">RES.</th>
+                    <th className="border border-black px-1.5 py-0.5 text-left">
+                      VISITANTE ({match.visitante.nombre || 'VISITANTE'})
+                    </th>
+                    <th className="border border-black px-1.5 py-0.5 text-center w-16">RES.</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {penaltyRounds.map((row) => {
+                    const formatRes = (res?: PenaltyKick['resultado']) =>
+                      res === 'gol' ? 'GOL' : res === 'fallado' ? 'FALLADO' : '—';
+                    return (
+                      <tr key={`sheet-pk-${row.ronda}`}>
+                        <td className="border border-black px-1.5 py-0.5 text-center font-mono font-bold">
+                          #{row.ronda}
+                        </td>
+                        <td className="border border-black px-1.5 py-0.5">
+                          {row.local?.jugador || '—'}
+                        </td>
+                        <td className="border border-black px-1.5 py-0.5 text-center font-bold">
+                          {formatRes(row.local?.resultado)}
+                        </td>
+                        <td className="border border-black px-1.5 py-0.5">
+                          {row.visitante?.jugador || '—'}
+                        </td>
+                        <td className="border border-black px-1.5 py-0.5 text-center font-bold">
+                          {formatRes(row.visitante?.resultado)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           <div className="grid grid-cols-3 gap-3 mb-2 text-[10px] text-center">
             <div>
               <div className="h-12 border-b border-black flex items-center justify-center">
@@ -353,16 +426,23 @@ export const OfficialSheetTab: React.FC<OfficialSheetTabProps> = ({ match }) => 
               </div>
               <div className="font-bold text-sm">DataPro · Analytics Coach</div>
             </div>
-            <div className="font-bold text-xs tracking-wide">
-              MARCADOR FINAL: LOCAL{' '}
-              <span className="border border-black px-2 py-0.5 mx-1 font-mono text-sm">
-                {scoreL}
-              </span>{' '}
-              -{' '}
-              <span className="border border-black px-2 py-0.5 mx-1 font-mono text-sm">
-                {scoreV}
-              </span>{' '}
-              VISITANTE
+            <div className="font-bold text-xs tracking-wide flex flex-wrap items-center gap-2 justify-end">
+              <span>
+                MARCADOR FINAL: LOCAL{' '}
+                <span className="border border-black px-2 py-0.5 mx-1 font-mono text-sm">
+                  {scoreL}
+                </span>{' '}
+                -{' '}
+                <span className="border border-black px-2 py-0.5 mx-1 font-mono text-sm">
+                  {scoreV}
+                </span>{' '}
+                VISITANTE
+              </span>
+              {hasPenalties && (
+                <span className="border border-black px-2 py-0.5 font-mono text-xs bg-gray-100">
+                  PENALES: {penL} - {penV}
+                </span>
+              )}
             </div>
           </div>
         </div>
