@@ -5,9 +5,18 @@ import type {
   MatchStats,
   PlayerEntry,
   StatKey,
+  SubWindow,
   TeamSheet,
   TeamSide,
 } from '../types';
+
+export const SUB_WINDOWS: Array<{ value: SubWindow; label: string; hint: string }> = [
+  { value: 'V1', label: 'V1', hint: 'Ventana 1' },
+  { value: 'V2', label: 'V2', hint: 'Ventana 2' },
+  { value: 'V3', label: 'V3', hint: 'Ventana 3' },
+  { value: 'VT', label: 'VT', hint: 'Entretiempo' },
+  { value: 'VE', label: 'VE', hint: 'Ventana Extra' },
+];
 
 export const STAT_METRICS: Array<{ key: StatKey; label: string }> = [
   { key: 'goles', label: 'Goles' },
@@ -42,7 +51,7 @@ export function createBlankTeam(defaultName: string): TeamSheet {
     pf: '',
     formacion: '4-4-2',
     titulares: Array.from({ length: 11 }, (_, i) => createPlayer(String(i + 1))),
-    suplentes: Array.from({ length: 5 }, (_, i) => createPlayer(String(i + 12))),
+    suplentes: Array.from({ length: 11 }, (_, i) => createPlayer(String(i + 12))),
   };
 }
 
@@ -145,7 +154,7 @@ function sanitizeTeam(t: Partial<TeamSheet> | undefined, defaultName: string): T
       ? String(t?.formacion)
       : '4-4-2',
     titulares: Array.from({ length: 11 }, (_, i) => sanitizePlayer(titularesSrc[i], String(i + 1))),
-    suplentes: Array.from({ length: 5 }, (_, i) => sanitizePlayer(suplentesSrc[i], String(i + 12))),
+    suplentes: Array.from({ length: 11 }, (_, i) => sanitizePlayer(suplentesSrc[i], String(i + 12))),
   };
 }
 
@@ -216,13 +225,24 @@ export function ensureMatchSchema(raw: Partial<MatchSheet> | undefined): MatchSh
         }))
       : [],
     cambiosEventos: Array.isArray(raw.cambiosEventos)
-      ? raw.cambiosEventos.slice(0, 30).map((s, i) => ({
-          id: clampStr(s?.id ?? `s_${i}`, 64),
-          team: s?.team === 'visitante' ? 'visitante' : 'local',
-          minuto: clampStr(s?.minuto ?? '', 20),
-          sale: clampStr(s?.sale ?? '', 120),
-          entra: clampStr(s?.entra ?? '', 120),
-        }))
+      ? raw.cambiosEventos.slice(0, 30).map((s, i) => {
+          const validWin =
+            s?.ventana === 'V1' ||
+            s?.ventana === 'V2' ||
+            s?.ventana === 'V3' ||
+            s?.ventana === 'VT' ||
+            s?.ventana === 'VE'
+              ? s.ventana
+              : undefined;
+          return {
+            id: clampStr(s?.id ?? `s_${i}`, 64),
+            team: s?.team === 'visitante' ? 'visitante' : 'local',
+            minuto: clampStr(s?.minuto ?? '', 20),
+            ...(validWin ? { ventana: validWin } : {}),
+            sale: clampStr(s?.sale ?? '', 120),
+            entra: clampStr(s?.entra ?? '', 120),
+          };
+        })
       : [],
     penales: {
       habilitado: Boolean(raw.penales?.habilitado),
@@ -624,12 +644,12 @@ export function parseRosterCsv(rawInput: string): ParsedRosterCsvResult {
     if (!num && !nombre) continue;
 
     if (roleNorm === 'sustituto' || roleNorm === 'suplente') {
-      if (suplentes.length < 5) suplentes.push({ num, nombre });
+      if (suplentes.length < 11) suplentes.push({ num, nombre });
     } else if (roleNorm === 'titular') {
       if (titulares.length < 11) titulares.push({ num, nombre });
     } else if (titulares.length < 11) {
       titulares.push({ num, nombre });
-    } else if (suplentes.length < 5) {
+    } else if (suplentes.length < 11) {
       suplentes.push({ num, nombre });
     }
   }

@@ -37,11 +37,11 @@ export const OfficialSheetTab: React.FC<OfficialSheetTabProps> = ({ match }) => 
     .join(', ');
   const subsLocalTxt = match.cambiosEventos
     .filter((s) => s.team === 'local')
-    .map((s) => `${s.minuto} (${s.sale} ↔ ${s.entra})`)
+    .map((s) => `${s.minuto}${s.ventana ? ` [${s.ventana}]` : ''} (${s.sale} ↔ ${s.entra})`)
     .join(', ');
   const subsVisitTxt = match.cambiosEventos
     .filter((s) => s.team === 'visitante')
-    .map((s) => `${s.minuto} (${s.sale} ↔ ${s.entra})`)
+    .map((s) => `${s.minuto}${s.ventana ? ` [${s.ventana}]` : ''} (${s.sale} ↔ ${s.entra})`)
     .join(', ');
 
   const l1 = match.posesion.local1T;

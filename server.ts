@@ -96,7 +96,7 @@ async function startServer() {
               '4. pf: nombre del "Preparador físico".',
               '5. formacion: si está indicada usa una de ("4-4-2", "4-3-3", "4-2-3-1", "3-5-2", "5-3-2", "4-1-4-1"), si no, "".',
               '6. titulares: jugadores de la tabla principal superior (hasta 11), con num (columna "No. Cam" / número de camiseta) y nombre (columna "Nombre del jugador").',
-              '7. suplentes: jugadores de la sección inferior "Sustitutos" (hasta 5), con num (columna "No. Cam") y nombre (columna "Nombre del jugador").',
+              '7. suplentes: jugadores de la sección inferior "Sustitutos" (hasta 11), con num (columna "No. Cam") y nombre (columna "Nombre del jugador").',
               'Corrige ortografía básica de legibilidad manteniendo los nombres propios, mayúsculas y minúsculas reales sin omitir ningún jugador visible. Si algún campo está vacío o ilegible, déjalo como "".',
             ].join('\n'),
           },
@@ -175,7 +175,7 @@ async function startServer() {
             }))
           : [],
         suplentes: Array.isArray(parsed.suplentes)
-          ? parsed.suplentes.slice(0, 5).map((p) => ({
+          ? parsed.suplentes.slice(0, 11).map((p) => ({
               num: String(p?.num ?? '').trim().slice(0, 6),
               nombre: String(p?.nombre ?? '').trim().slice(0, 80),
             }))

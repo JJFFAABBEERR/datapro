@@ -1733,9 +1733,22 @@ export default function App() {
                 };
               })
             }
-            onAddSub={(team, minuto, outIndex, inIndex, sale, entra) => {
+            onAddSub={(team, minuto, ventana, outIndex, inIndex, sale, entra) => {
+              const currentTeamSubCount =
+                currentMatch?.cambiosEventos.filter((s) => s.team === team).length ?? 0;
+              if (currentTeamSubCount >= 5 && ventana !== 'VE') {
+                showToast(
+                  'Alerta: el equipo llegó a 5 cambios. Solo se permite otro cambio usando la ventana extra (VE).',
+                  'warning'
+                );
+                return;
+              }
               updateCurrentMatch((m) => {
                 const targetTeam = m[team];
+                const existingCount = m.cambiosEventos.filter((s) => s.team === team).length;
+                if (existingCount >= 5 && ventana !== 'VE') {
+                  return m;
+                }
                 const nextTitulares = targetTeam.titulares.map((p, idx) =>
                   idx === outIndex ? { ...p, camb: true } : p
                 );
@@ -1760,11 +1773,20 @@ export default function App() {
                   },
                   cambiosEventos: [
                     ...m.cambiosEventos,
-                    { id: `s_${Date.now()}`, team, minuto, sale, entra },
+                    { id: `s_${Date.now()}`, team, minuto, ventana, sale, entra },
                   ],
                 };
               });
-              showToast('Sustitución registrada y aplicada al equipo.', 'success');
+              if (currentTeamSubCount + 1 === 5) {
+                const teamName =
+                  currentMatch?.[team].nombre || (team === 'local' ? 'Local' : 'Visitante');
+                showToast(
+                  `Alerta: ${teamName} llegó a 5 cambios. Solo se permitirá otro cambio en ventana extra (VE).`,
+                  'warning'
+                );
+              } else {
+                showToast(`Sustitución (${ventana}) registrada y aplicada al equipo.`, 'success');
+              }
             }}
             onRemoveSub={(id) =>
               updateCurrentMatch((m) => {

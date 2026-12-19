@@ -10,6 +10,7 @@ export type TabKey =
 export type ClockPeriod = '1T' | '2T' | 'ADICIONAL';
 export type PossessionOwner = 'local' | 'visitante' | 'neutral';
 export type PenaltyResult = 'pendiente' | 'gol' | 'fallado';
+export type SubWindow = 'V1' | 'V2' | 'V3' | 'VT' | 'VE';
 
 export type StatKey =
   | 'goles'
@@ -81,6 +82,7 @@ export interface SubEvent {
   id: string;
   team: TeamSide;
   minuto: string;
+  ventana?: SubWindow;
   sale: string;
   entra: string;
 }

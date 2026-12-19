@@ -1,7 +1,16 @@
 import React, { useState } from 'react';
-import { ArrowDown, ArrowLeftRight, ArrowUp, Clock, Plus, Trophy, X } from 'lucide-react';
-import type { MatchSheet, PlayerEntry, TeamSide } from '../types';
-import { formatPlayerLabel, getFormattedClockInfo } from '../utils/matchHelpers';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
+  Clock,
+  Plus,
+  Trophy,
+  X,
+} from 'lucide-react';
+import type { MatchSheet, PlayerEntry, SubWindow, TeamSide } from '../types';
+import { formatPlayerLabel, getFormattedClockInfo, SUB_WINDOWS } from '../utils/matchHelpers';
 
 export interface PlayerSelectionRef {
   group: 'titulares' | 'suplentes';
@@ -20,6 +29,7 @@ interface EventsTabProps {
   onAddSub: (
     team: TeamSide,
     minuto: string,
+    ventana: SubWindow,
     outIndex: number,
     inIndex: number,
     saleLabel: string,
@@ -51,11 +61,23 @@ export const EventsTab: React.FC<EventsTabProps> = ({
 
   const [subTeam, setSubTeam] = useState<TeamSide>('local');
   const [subMinute, setSubMinute] = useState('');
+  const [subWindow, setSubWindow] = useState<SubWindow>('V1');
   const [subOutIndex, setSubOutIndex] = useState('');
   const [subInIndex, setSubInIndex] = useState('');
 
   const goalRoster = match[goalTeam];
   const subRoster = match[subTeam];
+
+  const localSubCount = match.cambiosEventos.filter((s) => s.team === 'local').length;
+  const visitSubCount = match.cambiosEventos.filter((s) => s.team === 'visitante').length;
+  const activeTeamSubs = match.cambiosEventos.filter((s) => s.team === subTeam);
+  const activeSubCount = activeTeamSubs.length;
+  const activeTeamName = subRoster.nombre || (subTeam === 'local' ? 'Local' : 'Visitante');
+  const usedWindowsForTeam = new Set(
+    activeTeamSubs.map((s) => s.ventana).filter((v): v is SubWindow => Boolean(v))
+  );
+  const reachedLimit = activeSubCount >= 5;
+  const blockedWithoutExtra = reachedLimit && subWindow !== 'VE';
 
   const handleGoalSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,6 +103,13 @@ export const EventsTab: React.FC<EventsTabProps> = ({
 
   const handleSubSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (blockedWithoutExtra) {
+      onNotify(
+        `Alerta: ${activeTeamName} llegó a ${activeSubCount} cambios. Solo se permite otro cambio usando la ventana extra (VE).`,
+        'warning'
+      );
+      return;
+    }
     if (subOutIndex === '' || subInIndex === '') {
       onNotify('Selecciona el titular que sale y el suplente que entra.', 'warning');
       return;
@@ -98,6 +127,7 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     onAddSub(
       subTeam,
       min,
+      subWindow,
       outIdx,
       inIdx,
       formatPlayerLabel(outPlayer),
@@ -228,11 +258,28 @@ export const EventsTab: React.FC<EventsTabProps> = ({
 
       {/* Registro de Cambios */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-sky-400 flex items-center gap-2">
-            <ArrowLeftRight className="w-4 h-4" />
-            Cambios · Minuto, Sale y Entra
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-sky-400 flex items-center gap-2">
+              <ArrowLeftRight className="w-4 h-4" />
+              Cambios · Ventanas y Sustituciones
+            </h2>
+            <div className="flex items-center gap-3 text-[11px] text-slate-400 mt-1">
+              <span>
+                Local:{' '}
+                <strong className={localSubCount >= 5 ? 'text-amber-400' : 'text-sky-300'}>
+                  {localSubCount}/5
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Visitante:{' '}
+                <strong className={visitSubCount >= 5 ? 'text-amber-400' : 'text-amber-300'}>
+                  {visitSubCount}/5
+                </strong>
+              </span>
+            </div>
+          </div>
           <button
             type="button"
             onClick={() => setSubMinute(clockInfo.eventMinuteStr)}
@@ -242,6 +289,34 @@ export const EventsTab: React.FC<EventsTabProps> = ({
             Usar reloj ({clockInfo.eventMinuteStr})
           </button>
         </div>
+
+        {/* Alerta al llegar a 5 cambios */}
+        {reachedLimit && (
+          <div
+            role="alert"
+            className={`rounded-xl px-3 py-2.5 border text-xs flex items-start gap-2 ${
+              subWindow === 'VE'
+                ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-200'
+                : 'bg-amber-950/40 border-amber-500/50 text-amber-200'
+            }`}
+          >
+            <AlertTriangle
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                subWindow === 'VE' ? 'text-emerald-400' : 'text-amber-400'
+              }`}
+            />
+            <div>
+              <div className="font-bold">
+                {activeTeamName} llegó a {activeSubCount} cambios registrados.
+              </div>
+              <div className="text-[11px] opacity-90">
+                {subWindow === 'VE'
+                  ? 'Ventana Extra (VE) activa: puedes registrar el cambio adicional.'
+                  : 'Solo se permitirá otro cambio seleccionando la ventana extra (VE).'}
+              </div>
+            </div>
+          </div>
+        )}
 
         <form
           onSubmit={handleSubSubmit}
@@ -257,8 +332,8 @@ export const EventsTab: React.FC<EventsTabProps> = ({
             }}
             className="col-span-7 sm:col-span-4 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs font-semibold text-white"
           >
-            <option value="local">Local</option>
-            <option value="visitante">Visitante</option>
+            <option value="local">Local ({localSubCount}/5)</option>
+            <option value="visitante">Visitante ({visitSubCount}/5)</option>
           </select>
           <input
             type="text"
@@ -296,12 +371,63 @@ export const EventsTab: React.FC<EventsTabProps> = ({
               </option>
             ))}
           </select>
+
+          {/* Selector de Ventana de Cambio */}
+          <div className="col-span-12 pt-1 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-slate-400">
+              <span>Ventana de cambio:</span>
+              <span className="text-slate-300 font-medium">
+                {SUB_WINDOWS.find((w) => w.value === subWindow)?.hint}
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {SUB_WINDOWS.map((win) => {
+                const selected = subWindow === win.value;
+                const used = usedWindowsForTeam.has(win.value);
+                const isExtra = win.value === 'VE';
+                return (
+                  <button
+                    key={win.value}
+                    type="button"
+                    title={win.hint}
+                    onClick={() => setSubWindow(win.value)}
+                    className={`min-h-[36px] rounded-lg border text-xs font-mono font-bold flex items-center justify-center gap-1 transition-colors ${
+                      selected
+                        ? isExtra
+                          ? 'bg-amber-500 text-slate-950 border-amber-400'
+                          : 'bg-sky-600 text-white border-sky-400'
+                        : isExtra && reachedLimit
+                          ? 'bg-amber-950/40 text-amber-300 border-amber-500/60 hover:bg-amber-900/50'
+                          : used
+                            ? 'bg-slate-900 text-slate-300 border-emerald-500/40 hover:bg-slate-800'
+                            : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>{win.label}</span>
+                    {used && !selected && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-emerald-400"
+                        aria-label="Usada"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <button
             type="submit"
-            className="col-span-12 min-h-[42px] mt-1 bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-2 transition-colors"
+            className={`col-span-12 min-h-[42px] mt-1 font-semibold rounded-xl text-xs flex items-center justify-center gap-2 transition-colors ${
+              blockedWithoutExtra
+                ? 'bg-amber-900/60 hover:bg-amber-800/70 text-amber-200 border border-amber-500/50'
+                : 'bg-sky-600 hover:bg-sky-500 text-white'
+            }`}
           >
             <Plus className="w-4 h-4" />
-            Registrar Sustitución
+            {blockedWithoutExtra
+              ? 'Límite de 5 cambios · Selecciona VE para otro cambio'
+              : `Registrar Sustitución (${subWindow})`}
           </button>
         </form>
 
@@ -328,6 +454,17 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                     ·
                   </span>
                   <span className="font-mono font-bold text-sky-400 shrink-0">{s.minuto}</span>
+                  {s.ventana && (
+                    <span
+                      className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                        s.ventana === 'VE'
+                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                          : 'bg-slate-800 text-slate-200 border-slate-700'
+                      }`}
+                    >
+                      {s.ventana}
+                    </span>
+                  )}
                   <span className="text-rose-400 inline-flex items-center gap-1">
                     <ArrowDown className="w-3 h-3" /> {s.sale}
                   </span>

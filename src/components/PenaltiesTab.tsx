@@ -224,7 +224,6 @@ export const PenaltiesTab: React.FC<PenaltiesTabProps> = ({ match, onUpdatePenal
   const renderKickSlot = (round: number, team: TeamSide, kick?: PenaltyKick) => {
     const teamSheet: TeamSheet = team === 'local' ? match.local : match.visitante;
     const isLocal = team === 'local';
-    const orderIdx = penales.primerCobrador === team ? '1°' : '2°';
     const currentPlayer = kick?.jugador ?? '';
     const currentResult: PenaltyResult = kick?.resultado ?? 'pendiente';
 
@@ -249,46 +248,23 @@ export const PenaltiesTab: React.FC<PenaltiesTabProps> = ({ match, onUpdatePenal
 
     return (
       <div
-        className={`rounded-xl p-3 border space-y-2.5 ${
+        className={`rounded-xl p-2 sm:p-3 border space-y-2 ${
           currentResult === 'gol'
-            ? 'bg-emerald-950/20 border-emerald-500/40'
+            ? 'bg-emerald-950/25 border-emerald-500/45'
             : currentResult === 'fallado'
-              ? 'bg-rose-950/20 border-rose-500/40'
-              : 'bg-slate-950/80 border-slate-800'
+              ? 'bg-rose-950/25 border-rose-500/45'
+              : isLocal
+                ? 'bg-slate-950/80 border-slate-800 border-t-sky-500/40'
+                : 'bg-slate-950/80 border-slate-800 border-t-amber-500/40'
         }`}
       >
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className={`text-xs font-bold truncate ${
-              isLocal ? 'text-sky-400' : 'text-amber-400'
-            }`}
-          >
-            {orderIdx} · {teamSheet.nombre || (isLocal ? 'Local' : 'Visitante')}
-          </span>
-          <span
-            className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
-              currentResult === 'gol'
-                ? 'bg-emerald-600 text-white'
-                : currentResult === 'fallado'
-                  ? 'bg-rose-600 text-white'
-                  : 'bg-slate-800 text-slate-400'
-            }`}
-          >
-            {currentResult === 'gol'
-              ? 'GOL'
-              : currentResult === 'fallado'
-                ? 'FALLADO'
-                : 'PENDIENTE'}
-          </span>
-        </div>
-
         <select
-          aria-label={`Cobrador ronda ${round} ${team}`}
+          aria-label={`Cobrador ronda ${round} ${teamSheet.nombre || (isLocal ? 'Local' : 'Visitante')}`}
           value={currentPlayer}
           onChange={(e) => updateKick(round, team, { jugador: e.target.value })}
-          className="w-full h-10 bg-slate-900 border border-slate-700 rounded-lg px-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+          className="w-full h-9 sm:h-10 bg-slate-900 border border-slate-700 rounded-lg px-2 text-[11px] sm:text-xs text-white focus:border-emerald-500 focus:outline-none"
         >
-          <option value="">Seleccionar cobrador...</option>
+          <option value="">Cobrador...</option>
           {currentPlayer && !hasPlayerInRoster && (
             <option value={currentPlayer}>{currentPlayer}</option>
           )}
@@ -299,7 +275,7 @@ export const PenaltiesTab: React.FC<PenaltiesTabProps> = ({ match, onUpdatePenal
               return (
                 <option key={`pk-tit-${team}-${idx}`} value={label}>
                   {label}
-                  {already ? ' (ya cobró en esta vuelta)' : ''}
+                  {already ? ' (ya cobró)' : ''}
                 </option>
               );
             })}
@@ -311,49 +287,56 @@ export const PenaltiesTab: React.FC<PenaltiesTabProps> = ({ match, onUpdatePenal
               return (
                 <option key={`pk-sup-${team}-${idx}`} value={label}>
                   {label}
-                  {already ? ' (ya cobró en esta vuelta)' : ''}
+                  {already ? ' (ya cobró)' : ''}
                 </option>
               );
             })}
           </optgroup>
         </select>
 
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-3 gap-1 sm:gap-1.5">
           <button
             type="button"
+            title="Gol"
+            aria-label={`Gol ronda ${round} ${team}`}
             onClick={() => updateKick(round, team, { resultado: 'gol' })}
-            className={`min-h-[38px] rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-colors ${
+            className={`min-h-[36px] rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-colors px-1 ${
               currentResult === 'gol'
                 ? 'bg-emerald-600 text-white'
                 : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800'
             }`}
           >
-            <Check className="w-3.5 h-3.5" />
-            Gol
+            <Check className="w-3.5 h-3.5 shrink-0" />
+            <span>Gol</span>
           </button>
           <button
             type="button"
+            title="Fallado"
+            aria-label={`Fallado ronda ${round} ${team}`}
             onClick={() => updateKick(round, team, { resultado: 'fallado' })}
-            className={`min-h-[38px] rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-colors ${
+            className={`min-h-[36px] rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-colors px-1 ${
               currentResult === 'fallado'
                 ? 'bg-rose-600 text-white'
                 : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800'
             }`}
           >
-            <X className="w-3.5 h-3.5" />
-            Fallado
+            <X className="w-3.5 h-3.5 shrink-0" />
+            <span className="sm:hidden">No</span>
+            <span className="hidden sm:inline">Fallado</span>
           </button>
           <button
             type="button"
+            title="Pendiente"
+            aria-label={`Pendiente ronda ${round} ${team}`}
             onClick={() => updateKick(round, team, { resultado: 'pendiente' })}
-            className={`min-h-[38px] rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-colors ${
+            className={`min-h-[36px] rounded-lg text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 transition-colors px-1 ${
               currentResult === 'pendiente'
                 ? 'bg-slate-700 text-white'
                 : 'bg-slate-900 hover:bg-slate-800 text-slate-400 border border-slate-800'
             }`}
           >
-            <CircleDot className="w-3.5 h-3.5" />
-            Pend.
+            <CircleDot className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">Pend.</span>
           </button>
         </div>
       </div>
@@ -539,69 +522,105 @@ export const PenaltiesTab: React.FC<PenaltiesTabProps> = ({ match, onUpdatePenal
         </div>
       </div>
 
-      {/* Lista de Rondas (sin límite de 11) */}
+      {/* Lista de Rondas con encabezado único de Local y Visitante */}
       {roundNumbers.length > 0 && (
-        <div className="space-y-3">
-          {roundNumbers.map((round) => {
-            const entry = roundsMap.get(round) || {};
-            const isSuddenDeath = round > 5;
-            const cycleNumber = Math.floor((round - 1) / 11) + 1;
-            return (
-              <div
-                key={`round-${round}`}
-                className={`bg-slate-900 border rounded-2xl p-3.5 sm:p-4 space-y-3 ${
-                  isSuddenDeath ? 'border-amber-500/35' : 'border-slate-800'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`font-mono font-bold text-xs px-2.5 py-1 rounded-lg ${
-                        isSuddenDeath
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                          : 'bg-slate-800 text-white'
-                      }`}
-                    >
-                      Ronda {round}
-                    </span>
-                    {isSuddenDeath && (
-                      <span className="text-[11px] font-semibold text-amber-400">
-                        Muerte súbita{cycleNumber > 1 ? ` · Vuelta ${cycleNumber}` : ''}
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+          {/* Encabezado único de equipos (sticky al hacer scroll) */}
+          <div className="sticky top-14 z-20 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 px-3 sm:px-4 py-2.5 grid grid-cols-2 gap-2 sm:gap-3">
+            {orderedTeams.map((teamSide, idx) => {
+              const isLocal = teamSide === 'local';
+              const teamName = isLocal
+                ? match.local.nombre || 'EQUIPO LOCAL'
+                : match.visitante.nombre || 'EQUIPO VISITANTE';
+              return (
+                <div
+                  key={`pk-header-${teamSide}`}
+                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border ${
+                    isLocal
+                      ? 'bg-sky-500/10 border-sky-500/30 text-sky-300'
+                      : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold uppercase opacity-80">
+                      {idx === 0 ? '1° cobra' : '2° cobra'} · {isLocal ? 'Local' : 'Visitante'}
+                    </div>
+                    <div className="text-xs sm:text-sm font-bold truncate text-white">
+                      {teamName}
+                    </div>
+                  </div>
+                  <span className="font-mono text-sm sm:text-base font-black text-white shrink-0">
+                    {isLocal ? scoreLocal : scoreVisit}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="p-3 sm:p-4 space-y-2.5">
+            {roundNumbers.map((round) => {
+              const entry = roundsMap.get(round) || {};
+              const isSuddenDeath = round > 5;
+              const cycleNumber = Math.floor((round - 1) / 11) + 1;
+              return (
+                <div
+                  key={`round-${round}`}
+                  className={`rounded-xl border p-2.5 sm:p-3 space-y-2 ${
+                    isSuddenDeath
+                      ? 'bg-amber-950/10 border-amber-500/35'
+                      : 'bg-slate-950/40 border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`font-mono font-bold text-[11px] px-2 py-0.5 rounded-md ${
+                          isSuddenDeath
+                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                            : 'bg-slate-800 text-white'
+                        }`}
+                      >
+                        Ronda {round}
                       </span>
+                      {isSuddenDeath && (
+                        <span className="text-[11px] font-semibold text-amber-400">
+                          Muerte súbita{cycleNumber > 1 ? ` · Vuelta ${cycleNumber}` : ''}
+                        </span>
+                      )}
+                    </div>
+                    {round > 5 && (
+                      <button
+                        type="button"
+                        aria-label={`Eliminar ronda ${round}`}
+                        onClick={() => removeRound(round)}
+                        className="w-7 h-7 rounded-lg bg-slate-950 hover:bg-rose-950 text-slate-400 hover:text-rose-400 flex items-center justify-center transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     )}
                   </div>
-                  {round > 5 && (
-                    <button
-                      type="button"
-                      aria-label={`Eliminar ronda ${round}`}
-                      onClick={() => removeRound(round)}
-                      className="w-8 h-8 rounded-lg bg-slate-950 hover:bg-rose-950 text-slate-400 hover:text-rose-400 flex items-center justify-center transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {orderedTeams.map((teamSide) => (
-                    <React.Fragment key={`slot-${round}-${teamSide}`}>
-                      {renderKickSlot(round, teamSide, entry[teamSide])}
-                    </React.Fragment>
-                  ))}
+                  <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                    {orderedTeams.map((teamSide) => (
+                      <React.Fragment key={`slot-${round}-${teamSide}`}>
+                        {renderKickSlot(round, teamSide, entry[teamSide])}
+                      </React.Fragment>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
 
-          <div className="flex justify-center pt-1">
-            <button
-              type="button"
-              onClick={() => addRound(1)}
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-400 font-bold text-xs flex items-center gap-2 transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              Agregar Ronda {maxRound + 1} (Muerte súbita)
-            </button>
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => addRound(1)}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-emerald-500/40 text-emerald-400 font-bold text-xs flex items-center gap-2 transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                Agregar Ronda {maxRound + 1} (Muerte súbita)
+              </button>
+            </div>
           </div>
         </div>
       )}

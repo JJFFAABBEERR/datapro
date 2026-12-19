@@ -149,19 +149,23 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
         }
       }
 
-      const nextSuplentes = [...team.suplentes];
-      if (Array.isArray(payload.suplentes)) {
-        for (let i = 0; i < 5; i++) {
-          const item = payload.suplentes[i];
-          if (item) {
-            nextSuplentes[i] = {
-              ...nextSuplentes[i],
-              num: item.num ? String(item.num).trim() : nextSuplentes[i].num,
-              nombre: item.nombre ? String(item.nombre).trim() : nextSuplentes[i].nombre,
-            };
-          }
-        }
-      }
+      const nextSuplentes = Array.from({ length: 11 }, (_, i) => {
+        const existing = team.suplentes[i] ?? {
+          num: String(i + 12),
+          nombre: '',
+          camb: false,
+          gol: 0,
+          ta: false,
+          tr: false,
+        };
+        const item = Array.isArray(payload?.suplentes) ? payload.suplentes[i] : undefined;
+        if (!item) return existing;
+        return {
+          ...existing,
+          num: item.num ? String(item.num).trim() : existing.num,
+          nombre: item.nombre ? String(item.nombre).trim() : existing.nombre,
+        };
+      });
 
       const nextTeam: TeamSheet = {
         ...team,
@@ -216,7 +220,15 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
           nombre: item.nombre,
         };
       });
-      const nextSuplentes = team.suplentes.map((existing, idx) => {
+      const nextSuplentes = Array.from({ length: 11 }, (_, idx) => {
+        const existing = team.suplentes[idx] ?? {
+          num: String(idx + 12),
+          nombre: '',
+          camb: false,
+          gol: 0,
+          ta: false,
+          tr: false,
+        };
         const item = parsed.suplentes[idx];
         if (!item) return existing;
         return {
@@ -713,7 +725,7 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
 
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
           <div className="flex items-center justify-between text-xs pb-1 border-b border-slate-800">
-            <h3 className="font-bold text-slate-200">Suplentes (5)</h3>
+            <h3 className="font-bold text-slate-200">Suplentes ({team.suplentes.length})</h3>
             <div className="flex gap-1.5 text-[10px] font-bold text-slate-400">
               <span className="w-10 text-center">CAMB</span>
               <span className="w-11 text-center text-emerald-400">GOL</span>
