@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  Check,
   CheckCircle2,
   ClipboardCheck,
   Cloud,
@@ -10,6 +11,7 @@ import {
   LogIn,
   LogOut,
   Pause,
+  Pencil,
   Play,
   RefreshCw,
   RotateCcw,
@@ -19,6 +21,7 @@ import {
   Timer,
   TriangleAlert,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
@@ -58,8 +61,10 @@ import {
   ensureMatchSchema,
   formatPlayerLabel,
   getComputedScore,
+  getContrastTextColor,
   getFormattedClockInfo,
   getPenaltyScore,
+  getTeamUniformColor,
   inferStatPeriodField,
 } from './utils/matchHelpers';
 import { SignaturePad } from './components/SignaturePad';
@@ -160,6 +165,9 @@ export default function App() {
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
   const [matchesModalOpen, setMatchesModalOpen] = useState(false);
+  const [clockEditOpen, setClockEditOpen] = useState(false);
+  const [clockEditMinutes, setClockEditMinutes] = useState('0');
+  const [clockEditSeconds, setClockEditSeconds] = useState('0');
   const [confirmDialog, setConfirmDialog] = useState<{
     open: boolean;
     title: string;
@@ -974,6 +982,62 @@ export default function App() {
     });
   };
 
+  const getActivePeriodSeconds = (m: MatchSheet): number => {
+    if (m.reloj.periodo === '1T') return m.reloj.elapsed1T;
+    if (m.reloj.periodo === '2T') return m.reloj.elapsed2T;
+    return m.reloj.elapsedAdic;
+  };
+
+  const setActivePeriodSeconds = (totalSec: number) => {
+    const clamped = Math.max(0, Math.min(10000, Math.round(totalSec)));
+    updateCurrentMatch(
+      (m) => ({
+        ...m,
+        reloj: {
+          ...m.reloj,
+          elapsed1T: m.reloj.periodo === '1T' ? clamped : m.reloj.elapsed1T,
+          elapsed2T: m.reloj.periodo === '2T' ? clamped : m.reloj.elapsed2T,
+          elapsedAdic: m.reloj.periodo === 'ADICIONAL' ? clamped : m.reloj.elapsedAdic,
+          lastTickTimestamp: m.reloj.running ? Date.now() : null,
+        },
+      }),
+      true
+    );
+    setClockEditMinutes(String(Math.floor(clamped / 60)));
+    setClockEditSeconds(String(clamped % 60).padStart(2, '0'));
+  };
+
+  const openClockEditor = () => {
+    if (!currentMatch) return;
+    if (clockEditOpen) {
+      setClockEditOpen(false);
+      return;
+    }
+    const sec = getActivePeriodSeconds(currentMatch);
+    setClockEditMinutes(String(Math.floor(sec / 60)));
+    setClockEditSeconds(String(sec % 60).padStart(2, '0'));
+    setClockEditOpen(true);
+  };
+
+  const applyManualClockTime = (e: React.FormEvent) => {
+    e.preventDefault();
+    const mins = Math.max(0, Math.min(166, Number.parseInt(clockEditMinutes, 10) || 0));
+    const secs = Math.max(0, Math.min(59, Number.parseInt(clockEditSeconds, 10) || 0));
+    const total = mins * 60 + secs;
+    setActivePeriodSeconds(total);
+    setClockEditOpen(false);
+    showToast(
+      `Cronómetro ajustado a ${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.`,
+      'success'
+    );
+  };
+
+  const adjustClockSeconds = (deltaSeconds: number) => {
+    if (!currentMatch) return;
+    const nextSec = Math.max(0, getActivePeriodSeconds(currentMatch) + deltaSeconds);
+    setActivePeriodSeconds(nextSec);
+  };
+
   const setPossessionOwner = (owner: PossessionOwner) => {
     updateCurrentMatch(
       (m) => ({
@@ -992,6 +1056,10 @@ export default function App() {
 
   const scoreLocal = currentMatch ? getComputedScore(currentMatch, 'local') : 0;
   const scoreVisit = currentMatch ? getComputedScore(currentMatch, 'visitante') : 0;
+  const localUniformColor = getTeamUniformColor(currentMatch?.local, 'local');
+  const localUniformText = getContrastTextColor(localUniformColor);
+  const visitUniformColor = getTeamUniformColor(currentMatch?.visitante, 'visitante');
+  const visitUniformText = getContrastTextColor(visitUniformColor);
   const hasPenalties = Boolean(currentMatch && (currentMatch.penales?.cobros?.length ?? 0) > 0);
   const penLocal = currentMatch ? getPenaltyScore(currentMatch, 'local') : 0;
   const penVisit = currentMatch ? getPenaltyScore(currentMatch, 'visitante') : 0;
@@ -1202,8 +1270,13 @@ export default function App() {
                 </div>
 
                 <div className="flex items-center justify-between sm:justify-end gap-3 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2">
-                  <span className="text-xs font-bold text-sky-400 truncate max-w-[130px]">
-                    {currentMatch.local.nombre || 'LOCAL'}
+                  <span className="text-xs font-bold text-slate-100 truncate max-w-[130px] flex items-center gap-1.5">
+                    <span
+                      className="w-3 h-3 rounded-full border border-white/50 shrink-0"
+                      style={{ backgroundColor: localUniformColor }}
+                      title="Uniforme Local"
+                    />
+                    <span className="truncate">{currentMatch.local.nombre || 'LOCAL'}</span>
                   </span>
                   <div className="font-mono text-base font-extrabold tabular-nums flex items-center gap-2 shrink-0">
                     <span className="text-sky-400">{scoreLocal}</span>
@@ -1215,22 +1288,27 @@ export default function App() {
                       </span>
                     )}
                   </div>
-                  <span className="text-xs font-bold text-amber-400 truncate max-w-[130px] text-right">
-                    {currentMatch.visitante.nombre || 'VISITANTE'}
+                  <span className="text-xs font-bold text-slate-100 truncate max-w-[130px] text-right flex items-center justify-end gap-1.5">
+                    <span className="truncate">{currentMatch.visitante.nombre || 'VISITANTE'}</span>
+                    <span
+                      className="w-3 h-3 rounded-full border border-white/50 shrink-0"
+                      style={{ backgroundColor: visitUniformColor }}
+                      title="Uniforme Visitante"
+                    />
                   </span>
                 </div>
               </div>
 
               {/* Live Match Clock & Possession Controls */}
-              <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-800">
-                <div className="flex items-center gap-1.5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between lg:justify-end gap-2.5 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-800">
+                <div className="flex flex-wrap items-center justify-between sm:justify-start gap-1.5">
                   <div className="flex bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[11px] font-bold">
                     {(['1T', '2T', 'ADICIONAL'] as ClockPeriod[]).map((p) => (
                       <button
                         key={p}
                         type="button"
                         onClick={() => setClockPeriod(p)}
-                        className={`px-2 py-1 rounded transition-colors ${
+                        className={`px-2 py-1.5 rounded transition-colors ${
                           currentMatch.reloj.periodo === p
                             ? 'bg-emerald-600 text-white'
                             : 'text-slate-400 hover:text-white'
@@ -1250,7 +1328,7 @@ export default function App() {
                         reloj: { ...m.reloj, addedMinutes: Number(e.target.value) },
                       }))
                     }
-                    className="h-8 bg-slate-950 border border-amber-500/40 rounded-lg px-1.5 text-amber-300 font-mono font-bold text-xs focus:outline-none"
+                    className="h-9 bg-slate-950 border border-amber-500/40 rounded-lg px-1.5 text-amber-300 font-mono font-bold text-xs focus:outline-none"
                   >
                     {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((min) => (
                       <option key={min} value={min}>
@@ -1259,7 +1337,16 @@ export default function App() {
                     ))}
                   </select>
 
-                  <div className="bg-slate-950 border border-slate-700 px-2.5 py-1 rounded-lg flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={openClockEditor}
+                    title="Ajustar cronómetro manualmente"
+                    className={`bg-slate-950 border px-2.5 h-9 rounded-lg flex items-center gap-1.5 transition-colors ${
+                      clockEditOpen
+                        ? 'border-emerald-400 ring-1 ring-emerald-400/40'
+                        : 'border-slate-700 hover:border-slate-500'
+                    }`}
+                  >
                     <span
                       className={`font-mono text-sm font-extrabold tabular-nums ${
                         currentMatch.reloj.running ? 'text-emerald-400' : 'text-amber-300'
@@ -1272,7 +1359,8 @@ export default function App() {
                         +{currentMatch.reloj.addedMinutes}&apos;
                       </span>
                     )}
-                  </div>
+                    <Pencil className="w-3 h-3 text-slate-400" />
+                  </button>
 
                   <button
                     type="button"
@@ -1285,9 +1373,9 @@ export default function App() {
                     }`}
                   >
                     {currentMatch.reloj.running ? (
-                      <Pause className="w-3.5 h-3.5" />
+                      <Pause className="w-4 h-4" />
                     ) : (
-                      <Play className="w-3.5 h-3.5" />
+                      <Play className="w-4 h-4" />
                     )}
                   </button>
 
@@ -1301,44 +1389,153 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                {/* Botones de Posesión más grandes y visibles en celular */}
+                <div className="grid grid-cols-3 gap-1.5 w-full lg:w-auto bg-slate-950 p-1.5 rounded-xl border border-slate-800">
                   <button
                     type="button"
                     onClick={() => setPossessionOwner('local')}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold font-mono tabular-nums transition-colors ${
+                    style={
                       currentMatch.reloj.possessionOwner === 'local'
-                        ? 'bg-sky-600 text-white'
-                        : 'text-sky-400 hover:bg-slate-900'
+                        ? {
+                            backgroundColor: localUniformColor,
+                            color: localUniformText,
+                          }
+                        : undefined
+                    }
+                    className={`min-h-[48px] lg:min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs sm:text-sm lg:text-xs font-bold font-mono tabular-nums flex items-center justify-center gap-1.5 transition-colors border ${
+                      currentMatch.reloj.possessionOwner === 'local'
+                        ? 'border-white/40 shadow'
+                        : 'border-transparent text-slate-200 hover:bg-slate-900'
                     }`}
                   >
-                    LOC {totPosLocal}%
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-white/60 shrink-0"
+                      style={{ backgroundColor: localUniformColor }}
+                    />
+                    <span>LOC {totPosLocal}%</span>
                   </button>
                   <button
                     type="button"
                     aria-label="Detener posesión"
                     onClick={() => setPossessionOwner('neutral')}
-                    className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
+                    className={`min-h-[48px] lg:min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs sm:text-sm lg:text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                       currentMatch.reloj.possessionOwner === 'neutral'
                         ? 'bg-slate-700 text-white'
-                        : 'text-slate-400 hover:text-white'
+                        : 'text-slate-300 hover:bg-slate-900 hover:text-white'
                     }`}
                   >
-                    <Pause className="w-3 h-3" />
+                    <Pause className="w-3.5 h-3.5 shrink-0" />
+                    <span className="lg:hidden">Pausa</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setPossessionOwner('visitante')}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold font-mono tabular-nums transition-colors ${
+                    style={
                       currentMatch.reloj.possessionOwner === 'visitante'
-                        ? 'bg-amber-500 text-slate-950'
-                        : 'text-amber-400 hover:bg-slate-900'
+                        ? {
+                            backgroundColor: visitUniformColor,
+                            color: visitUniformText,
+                          }
+                        : undefined
+                    }
+                    className={`min-h-[48px] lg:min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs sm:text-sm lg:text-xs font-bold font-mono tabular-nums flex items-center justify-center gap-1.5 transition-colors border ${
+                      currentMatch.reloj.possessionOwner === 'visitante'
+                        ? 'border-white/40 shadow'
+                        : 'border-transparent text-slate-200 hover:bg-slate-900'
                     }`}
                   >
-                    {totPosVisit}% VIS
+                    <span>{totPosVisit}% VIS</span>
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-white/60 shrink-0"
+                      style={{ backgroundColor: visitUniformColor }}
+                    />
                   </button>
                 </div>
               </div>
             </div>
+
+            {/* Ajuste manual del cronómetro */}
+            {clockEditOpen && (
+              <form
+                onSubmit={applyManualClockTime}
+                className="bg-slate-950 border border-emerald-500/40 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-bold text-emerald-400 mr-1">
+                    Ajuste manual ({currentMatch.reloj.periodo}):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => adjustClockSeconds(-60)}
+                    className="h-9 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-mono font-bold text-slate-200"
+                  >
+                    -1m
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => adjustClockSeconds(-10)}
+                    className="h-9 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-mono font-bold text-slate-200"
+                  >
+                    -10s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => adjustClockSeconds(10)}
+                    className="h-9 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-mono font-bold text-emerald-300"
+                  >
+                    +10s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => adjustClockSeconds(60)}
+                    className="h-9 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-mono font-bold text-emerald-300"
+                  >
+                    +1m
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 ml-auto">
+                  <label className="flex items-center gap-1 text-xs text-slate-400">
+                    <span>Min</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={166}
+                      value={clockEditMinutes}
+                      onChange={(e) => setClockEditMinutes(e.target.value)}
+                      className="w-16 h-9 bg-slate-900 border border-slate-700 rounded-lg px-2 text-center font-mono font-bold text-xs text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </label>
+                  <span className="font-mono font-bold text-slate-400">:</span>
+                  <label className="flex items-center gap-1 text-xs text-slate-400">
+                    <span>Seg</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={59}
+                      value={clockEditSeconds}
+                      onChange={(e) => setClockEditSeconds(e.target.value)}
+                      className="w-16 h-9 bg-slate-900 border border-slate-700 rounded-lg px-2 text-center font-mono font-bold text-xs text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    Aplicar
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Cerrar ajuste de cronómetro"
+                    onClick={() => setClockEditOpen(false)}
+                    className="w-9 h-9 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400 hover:text-white flex items-center justify-center"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </form>
+            )}
           </section>
         )}
 
@@ -1365,7 +1562,13 @@ export default function App() {
 
                 <div className="grid grid-cols-3 items-center gap-2 text-center">
                   <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-2">
-                    <div className="text-xs font-bold text-sky-400">LOCAL</div>
+                    <div className="text-xs font-bold text-sky-400 flex items-center justify-center gap-1.5">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border border-white/60 inline-block"
+                        style={{ backgroundColor: localUniformColor }}
+                      />
+                      <span>LOCAL</span>
+                    </div>
                     <div className="text-xs text-slate-300 truncate">{currentMatch.local.nombre}</div>
                     <div className="flex items-center justify-center gap-1.5">
                       <button
@@ -1398,7 +1601,13 @@ export default function App() {
                   </div>
 
                   <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-2">
-                    <div className="text-xs font-bold text-amber-400">VISITANTE</div>
+                    <div className="text-xs font-bold text-amber-400 flex items-center justify-center gap-1.5">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border border-white/60 inline-block"
+                        style={{ backgroundColor: visitUniformColor }}
+                      />
+                      <span>VISITANTE</span>
+                    </div>
                     <div className="text-xs text-slate-300 truncate">
                       {currentMatch.visitante.nombre}
                     </div>

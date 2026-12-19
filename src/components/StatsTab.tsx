@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import { BarChart3, Minus, Pause, Play, Plus } from 'lucide-react';
 import type { MatchSheet, PossessionOwner, StatKey } from '../types';
-import { STAT_METRICS } from '../utils/matchHelpers';
+import {
+  getContrastTextColor,
+  getTeamUniformColor,
+  STAT_METRICS,
+} from '../utils/matchHelpers';
 
 interface StatsTabProps {
   match: MatchSheet;
@@ -25,6 +29,10 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   const totSecL = match.posesion.secLocal1T + match.posesion.secLocal2T;
   const totSecV = match.posesion.secVisit1T + match.posesion.secVisit2T;
   const owner = match.reloj.possessionOwner;
+  const localColor = getTeamUniformColor(match.local, 'local');
+  const localText = getContrastTextColor(localColor);
+  const visitColor = getTeamUniformColor(match.visitante, 'visitante');
+  const visitText = getContrastTextColor(visitColor);
 
   return (
     <div className="space-y-4">
@@ -35,10 +43,22 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               <BarChart3 className="w-4 h-4" />
               Estadísticas del Partido
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              <span className="text-sky-400 font-semibold">{match.local.nombre}</span>
-              <span className="mx-1.5 text-slate-500">·</span>
-              <span className="text-amber-400 font-semibold">{match.visitante.nombre}</span>
+            <p className="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-slate-100 font-semibold">
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-white/50"
+                  style={{ backgroundColor: localColor }}
+                />
+                {match.local.nombre}
+              </span>
+              <span className="text-slate-500">·</span>
+              <span className="inline-flex items-center gap-1 text-slate-100 font-semibold">
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-white/50"
+                  style={{ backgroundColor: visitColor }}
+                />
+                {match.visitante.nombre}
+              </span>
             </p>
           </div>
 
@@ -216,14 +236,24 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               <button
                 type="button"
                 onClick={() => onSetPossessionOwner('local')}
-                className={`min-h-[56px] p-2 rounded-xl border text-xs font-bold flex flex-col items-center justify-center gap-1 transition-colors ${
+                style={
                   owner === 'local'
-                    ? 'bg-sky-600 border-sky-300 text-white'
-                    : 'bg-slate-900 border-slate-700 text-sky-400 hover:bg-slate-800'
+                    ? { backgroundColor: localColor, color: localText }
+                    : undefined
+                }
+                className={`min-h-[64px] p-2.5 rounded-xl border text-xs sm:text-sm font-bold flex flex-col items-center justify-center gap-1 transition-colors ${
+                  owner === 'local'
+                    ? 'border-white/50 shadow'
+                    : 'bg-slate-900 border-slate-700 text-slate-100 hover:bg-slate-800'
                 }`}
               >
-                <span className="flex items-center gap-1">
-                  <Play className="w-3 h-3" /> Local
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-white/60 shrink-0"
+                    style={{ backgroundColor: localColor }}
+                  />
+                  <Play className="w-3.5 h-3.5 shrink-0" />
+                  <span>Local</span>
                 </span>
                 <span className="text-[10px] font-normal opacity-80">Activo</span>
               </button>
@@ -231,14 +261,14 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               <button
                 type="button"
                 onClick={() => onSetPossessionOwner('neutral')}
-                className={`min-h-[56px] p-2 rounded-xl border text-xs font-bold flex flex-col items-center justify-center gap-1 transition-colors ${
+                className={`min-h-[64px] p-2.5 rounded-xl border text-xs sm:text-sm font-bold flex flex-col items-center justify-center gap-1 transition-colors ${
                   owner === 'neutral'
                     ? 'bg-slate-700 border-slate-400 text-white'
                     : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
                 }`}
               >
                 <span className="flex items-center gap-1">
-                  <Pause className="w-3 h-3" /> Pausa
+                  <Pause className="w-3.5 h-3.5" /> Pausa
                 </span>
                 <span className="text-[10px] font-normal opacity-80">Balón parado</span>
               </button>
@@ -246,14 +276,24 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               <button
                 type="button"
                 onClick={() => onSetPossessionOwner('visitante')}
-                className={`min-h-[56px] p-2 rounded-xl border text-xs font-bold flex flex-col items-center justify-center gap-1 transition-colors ${
+                style={
                   owner === 'visitante'
-                    ? 'bg-amber-500 border-amber-200 text-slate-950'
-                    : 'bg-slate-900 border-slate-700 text-amber-400 hover:bg-slate-800'
+                    ? { backgroundColor: visitColor, color: visitText }
+                    : undefined
+                }
+                className={`min-h-[64px] p-2.5 rounded-xl border text-xs sm:text-sm font-bold flex flex-col items-center justify-center gap-1 transition-colors ${
+                  owner === 'visitante'
+                    ? 'border-white/50 shadow'
+                    : 'bg-slate-900 border-slate-700 text-slate-100 hover:bg-slate-800'
                 }`}
               >
-                <span className="flex items-center gap-1">
-                  <Play className="w-3 h-3" /> Visitante
+                <span className="flex items-center gap-1.5">
+                  <Play className="w-3.5 h-3.5 shrink-0" />
+                  <span>Visitante</span>
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-white/60 shrink-0"
+                    style={{ backgroundColor: visitColor }}
+                  />
                 </span>
                 <span className="text-[10px] font-normal opacity-80">Activo</span>
               </button>
@@ -298,10 +338,13 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                 <span className="text-sky-400">Total Local: {totL}%</span>
                 <span className="text-amber-400">Total Visitante: {totV}%</span>
               </div>
-              <div className="w-full h-3.5 bg-amber-500 rounded-full overflow-hidden flex">
+              <div
+                className="w-full h-3.5 rounded-full overflow-hidden flex border border-slate-700"
+                style={{ backgroundColor: visitColor }}
+              >
                 <div
-                  className="bg-sky-500 h-full transition-all duration-200"
-                  style={{ width: `${totL}%` }}
+                  className="h-full transition-all duration-200"
+                  style={{ width: `${totL}%`, backgroundColor: localColor }}
                 />
               </div>
             </div>

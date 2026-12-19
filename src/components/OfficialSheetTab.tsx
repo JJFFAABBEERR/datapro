@@ -1,7 +1,14 @@
 import React from 'react';
 import { Printer } from 'lucide-react';
-import type { MatchSheet, PenaltyKick, TeamSheet } from '../types';
-import { FORMATIONS, getComputedScore, getPenaltyScore, STAT_METRICS } from '../utils/matchHelpers';
+import type { MatchSheet, PenaltyKick, TeamSheet, TeamSide } from '../types';
+import {
+  FORMATIONS,
+  getComputedScore,
+  getPenaltyScore,
+  getTeamUniformColor,
+  getUniformColorLabel,
+  STAT_METRICS,
+} from '../utils/matchHelpers';
 
 interface OfficialSheetTabProps {
   match: MatchSheet;
@@ -48,8 +55,10 @@ export const OfficialSheetTab: React.FC<OfficialSheetTabProps> = ({ match }) => 
   const l2 = match.posesion.local2T;
   const totPosL = Math.round((l1 + l2) / 2);
 
-  const renderTeamColumn = (team: TeamSheet, headerTitle: string) => {
+  const renderTeamColumn = (team: TeamSheet, side: TeamSide, headerTitle: string) => {
     const lines = FORMATIONS[team.formacion] || [1, 4, 4, 2];
+    const uniformColor = getTeamUniformColor(team, side);
+    const uniformLabel = getUniformColorLabel(uniformColor);
     let idx = 0;
     const slices = lines
       .map((count) => {
@@ -66,6 +75,14 @@ export const OfficialSheetTab: React.FC<OfficialSheetTabProps> = ({ match }) => 
         </div>
         <div className="mb-1">
           <strong>EQUIPO:</strong> {team.nombre}
+        </div>
+        <div className="mb-1 flex items-center gap-1.5">
+          <strong>UNIFORME:</strong>
+          <span
+            className="inline-block w-3 h-3 border border-black align-middle"
+            style={{ backgroundColor: uniformColor }}
+          />
+          <span>{uniformLabel}</span>
         </div>
         <div className="mb-2">
           <strong>DT:</strong> {team.dt}
@@ -231,8 +248,8 @@ export const OfficialSheetTab: React.FC<OfficialSheetTabProps> = ({ match }) => 
           </div>
 
           <div className="grid grid-cols-2 gap-2 mb-2">
-            {renderTeamColumn(match.local, `LOCAL · ${match.torneo || 'COPA CIUDAD PEREIRA'}`)}
-            {renderTeamColumn(match.visitante, 'EQUIPO VISITANTE')}
+            {renderTeamColumn(match.local, 'local', `LOCAL · ${match.torneo || 'COPA CIUDAD PEREIRA'}`)}
+            {renderTeamColumn(match.visitante, 'visitante', 'EQUIPO VISITANTE')}
           </div>
 
           <div className="bg-black text-white font-bold px-2 py-1 text-xs">

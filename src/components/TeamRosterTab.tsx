@@ -27,8 +27,12 @@ import {
   compressThumbnailDataUrl,
   FORMATIONS,
   formatPlayerLabel,
+  getContrastTextColor,
+  getTeamUniformColor,
+  getUniformColorLabel,
   parseRosterCsv,
   ROSTER_CSV_EXTRACTION_PROMPT,
+  TEAM_UNIFORM_COLORS,
 } from '../utils/matchHelpers';
 
 interface TeamRosterTabProps {
@@ -74,7 +78,9 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
   const isLocal = side === 'local';
   const titleLabel = isLocal ? 'Equipo Local' : 'Equipo Visitante';
   const accentText = isLocal ? 'text-sky-400' : 'text-amber-400';
-  const badgeBg = isLocal ? 'bg-sky-600 border-white text-white' : 'bg-amber-500 border-slate-950 text-slate-950';
+  const uniformColor = getTeamUniformColor(team, side);
+  const uniformTextColor = getContrastTextColor(uniformColor);
+  const uniformLabel = getUniformColorLabel(uniformColor);
 
   const lines = FORMATIONS[team.formacion] || [1, 4, 4, 2];
   let idxCursor = 0;
@@ -665,13 +671,53 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
                 />
               </div>
             </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                Color de Uniforme:{' '}
+                <span className="text-white font-semibold">{uniformLabel}</span>
+              </label>
+              <div className="flex flex-wrap items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl p-2">
+                {TEAM_UNIFORM_COLORS.map((c) => {
+                  const active = uniformColor === c.hex.toLowerCase();
+                  return (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      title={c.name}
+                      aria-label={`Color de uniforme ${c.name}`}
+                      onClick={() => updateTeamField('colorUniforme', c.hex)}
+                      style={{ backgroundColor: c.hex }}
+                      className={`w-7 h-7 rounded-full border-2 transition-transform ${
+                        active
+                          ? 'scale-110 border-emerald-400 ring-2 ring-emerald-400/40'
+                          : 'border-slate-600 hover:scale-105'
+                      }`}
+                    />
+                  );
+                })}
+                <label className="ml-auto flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer bg-slate-900 border border-slate-700 rounded-lg px-2 py-1">
+                  <span>Personalizado</span>
+                  <input
+                    type="color"
+                    aria-label="Selector personalizado de color de uniforme"
+                    value={uniformColor}
+                    onChange={(e) => updateTeamField('colorUniforme', e.target.value)}
+                    className="w-6 h-5 rounded cursor-pointer bg-transparent border-0 p-0"
+                  />
+                </label>
+              </div>
+            </div>
           </div>
         </div>
 
         {/* Pizarra Táctica */}
         <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-emerald-400">
+            <span className="font-bold text-emerald-400 flex items-center gap-2">
+              <span
+                className="w-3 h-3 rounded-full border border-white/60 inline-block"
+                style={{ backgroundColor: uniformColor }}
+              />
               Pizarra Táctica · {team.formacion}
             </span>
             <span className="text-slate-400">11 titulares</span>
@@ -684,7 +730,12 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
                 {row.map((p, pIdx) => (
                   <div key={pIdx} className="flex flex-col items-center relative">
                     <div
-                      className={`w-8 h-8 rounded-full border-2 flex items-center justify-center font-mono font-bold text-xs shadow ${badgeBg} ${
+                      style={{
+                        backgroundColor: uniformColor,
+                        color: uniformTextColor,
+                        borderColor: uniformTextColor === '#0f172a' ? '#0f172a' : '#ffffff',
+                      }}
+                      className={`w-8 h-8 rounded-full border-2 flex items-center justify-center font-mono font-bold text-xs shadow ${
                         p.camb ? 'opacity-75 ring-2 ring-sky-400' : ''
                       }`}
                     >

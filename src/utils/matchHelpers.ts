@@ -39,17 +39,59 @@ export const FORMATIONS: Record<string, number[]> = {
   '4-1-4-1': [1, 4, 1, 4, 1],
 };
 
+export const TEAM_UNIFORM_COLORS: Array<{ hex: string; name: string }> = [
+  { hex: '#0284c7', name: 'Azul' },
+  { hex: '#1d4ed8', name: 'Azul Rey' },
+  { hex: '#dc2626', name: 'Rojo' },
+  { hex: '#16a34a', name: 'Verde' },
+  { hex: '#f59e0b', name: 'Amarillo' },
+  { hex: '#f97316', name: 'Naranja' },
+  { hex: '#ffffff', name: 'Blanco' },
+  { hex: '#111827', name: 'Negro' },
+  { hex: '#7c3aed', name: 'Morado' },
+  { hex: '#991b1b', name: 'Vinotinto' },
+];
+
+export function normalizeHexColor(val: unknown, fallback: string): string {
+  const s = String(val ?? '').trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(s) ? s : fallback;
+}
+
+export function getTeamUniformColor(
+  team: Partial<Pick<TeamSheet, 'colorUniforme'>> | undefined,
+  side: TeamSide
+): string {
+  const fallback = side === 'local' ? '#0284c7' : '#f59e0b';
+  return normalizeHexColor(team?.colorUniforme, fallback);
+}
+
+export function getContrastTextColor(hex: string): string {
+  const clean = normalizeHexColor(hex, '#0284c7').slice(1);
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.62 ? '#0f172a' : '#ffffff';
+}
+
+export function getUniformColorLabel(hex: string): string {
+  const norm = normalizeHexColor(hex, '#0284c7');
+  const match = TEAM_UNIFORM_COLORS.find((c) => c.hex.toLowerCase() === norm);
+  return match ? match.name : norm.toUpperCase();
+}
+
 function createPlayer(num: string): PlayerEntry {
   return { num, nombre: '', camb: false, gol: 0, ta: false, tr: false };
 }
 
-export function createBlankTeam(defaultName: string): TeamSheet {
+export function createBlankTeam(defaultName: string, defaultColor = '#0284c7'): TeamSheet {
   return {
     nombre: defaultName,
     dt: '',
     at: '',
     pf: '',
     formacion: '4-4-2',
+    colorUniforme: defaultColor,
     titulares: Array.from({ length: 11 }, (_, i) => createPlayer(String(i + 1))),
     suplentes: Array.from({ length: 11 }, (_, i) => createPlayer(String(i + 12))),
   };
@@ -84,8 +126,8 @@ export function createBlankMatch(roomCode = 'copa-pereira-2026'): MatchSheet {
     autoCalcGoals: true,
     manualScoreLocal: 0,
     manualScoreVisit: 0,
-    local: createBlankTeam('EQUIPO LOCAL'),
-    visitante: createBlankTeam('EQUIPO VISITANTE'),
+    local: createBlankTeam('EQUIPO LOCAL', '#0284c7'),
+    visitante: createBlankTeam('EQUIPO VISITANTE', '#f59e0b'),
     stats: createBlankStats(),
     posesion: {
       local1T: 50,
@@ -141,7 +183,11 @@ function sanitizePlayer(p: Partial<PlayerEntry> | undefined, fallbackNum: string
   };
 }
 
-function sanitizeTeam(t: Partial<TeamSheet> | undefined, defaultName: string): TeamSheet {
+function sanitizeTeam(
+  t: Partial<TeamSheet> | undefined,
+  defaultName: string,
+  defaultColor: string
+): TeamSheet {
   const titularesSrc = Array.isArray(t?.titulares) ? t.titulares : [];
   const suplentesSrc = Array.isArray(t?.suplentes) ? t.suplentes : [];
 
@@ -153,6 +199,7 @@ function sanitizeTeam(t: Partial<TeamSheet> | undefined, defaultName: string): T
     formacion: Object.prototype.hasOwnProperty.call(FORMATIONS, String(t?.formacion ?? ''))
       ? String(t?.formacion)
       : '4-4-2',
+    colorUniforme: normalizeHexColor(t?.colorUniforme, defaultColor),
     titulares: Array.from({ length: 11 }, (_, i) => sanitizePlayer(titularesSrc[i], String(i + 1))),
     suplentes: Array.from({ length: 11 }, (_, i) => sanitizePlayer(suplentesSrc[i], String(i + 12))),
   };
@@ -189,8 +236,8 @@ export function ensureMatchSchema(raw: Partial<MatchSheet> | undefined): MatchSh
     autoCalcGoals: raw.autoCalcGoals !== undefined ? Boolean(raw.autoCalcGoals) : true,
     manualScoreLocal: clampInt(raw.manualScoreLocal ?? 0, 0, 99),
     manualScoreVisit: clampInt(raw.manualScoreVisit ?? 0, 0, 99),
-    local: sanitizeTeam(raw.local, 'EQUIPO LOCAL'),
-    visitante: sanitizeTeam(raw.visitante, 'EQUIPO VISITANTE'),
+    local: sanitizeTeam(raw.local, 'EQUIPO LOCAL', '#0284c7'),
+    visitante: sanitizeTeam(raw.visitante, 'EQUIPO VISITANTE', '#f59e0b'),
     stats,
     posesion: {
       local1T: clampInt(raw.posesion?.local1T ?? 50, 0, 100),

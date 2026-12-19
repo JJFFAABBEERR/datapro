@@ -38,6 +38,7 @@ export interface TeamSheet {
   at: string;
   pf: string;
   formacion: string;
+  colorUniforme: string;
   titulares: PlayerEntry[];
   suplentes: PlayerEntry[];
 }

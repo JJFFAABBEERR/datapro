@@ -17,7 +17,7 @@ import type {
   TeamSheet,
   TeamSide,
 } from '../types';
-import { formatPlayerLabel, getPenaltyScore } from '../utils/matchHelpers';
+import { formatPlayerLabel, getPenaltyScore, getTeamUniformColor } from '../utils/matchHelpers';
 
 interface PenaltiesTabProps {
   match: MatchSheet;
@@ -44,6 +44,8 @@ export const PenaltiesTab: React.FC<PenaltiesTabProps> = ({ match, onUpdatePenal
 
   const scoreLocal = getPenaltyScore(match, 'local');
   const scoreVisit = getPenaltyScore(match, 'visitante');
+  const localColor = getTeamUniformColor(match.local, 'local');
+  const visitColor = getTeamUniformColor(match.visitante, 'visitante');
 
   const roundsMap = useMemo(() => {
     const map = new Map<number, { local?: PenaltyKick; visitante?: PenaltyKick }>();
@@ -393,8 +395,12 @@ export const PenaltiesTab: React.FC<PenaltiesTabProps> = ({ match, onUpdatePenal
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-sky-400 truncate">
-                {match.local.nombre || 'EQUIPO LOCAL'}
+              <span className="text-xs font-bold text-sky-400 truncate flex items-center gap-1.5">
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-white/50 shrink-0"
+                  style={{ backgroundColor: localColor }}
+                />
+                <span className="truncate">{match.local.nombre || 'EQUIPO LOCAL'}</span>
               </span>
               <span className="font-mono text-2xl font-black text-white tabular-nums">
                 {scoreLocal}
@@ -428,8 +434,12 @@ export const PenaltiesTab: React.FC<PenaltiesTabProps> = ({ match, onUpdatePenal
 
           <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-amber-400 truncate">
-                {match.visitante.nombre || 'EQUIPO VISITANTE'}
+              <span className="text-xs font-bold text-amber-400 truncate flex items-center gap-1.5">
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-white/50 shrink-0"
+                  style={{ backgroundColor: visitColor }}
+                />
+                <span className="truncate">{match.visitante.nombre || 'EQUIPO VISITANTE'}</span>
               </span>
               <span className="font-mono text-2xl font-black text-white tabular-nums">
                 {scoreVisit}
@@ -542,8 +552,14 @@ export const PenaltiesTab: React.FC<PenaltiesTabProps> = ({ match, onUpdatePenal
                   }`}
                 >
                   <div className="min-w-0">
-                    <div className="text-[10px] font-semibold uppercase opacity-80">
-                      {idx === 0 ? '1° cobra' : '2° cobra'} · {isLocal ? 'Local' : 'Visitante'}
+                    <div className="text-[10px] font-semibold uppercase opacity-80 flex items-center gap-1.5">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border border-white/60 shrink-0"
+                        style={{ backgroundColor: isLocal ? localColor : visitColor }}
+                      />
+                      <span>
+                        {idx === 0 ? '1° cobra' : '2° cobra'} · {isLocal ? 'Local' : 'Visitante'}
+                      </span>
                     </div>
                     <div className="text-xs sm:text-sm font-bold truncate text-white">
                       {teamName}
