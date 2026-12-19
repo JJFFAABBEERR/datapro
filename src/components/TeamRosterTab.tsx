@@ -1,5 +1,8 @@
 import React, { useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
   Camera,
   CheckCircle2,
   Image as ImageIcon,
@@ -12,6 +15,7 @@ import type {
   MatchMediaItem,
   PlayerEntry,
   ScanRosterResponse,
+  SubEvent,
   TeamSheet,
   TeamSide,
 } from '../types';
@@ -19,12 +23,14 @@ import {
   compressImageFile,
   compressThumbnailDataUrl,
   FORMATIONS,
+  formatPlayerLabel,
 } from '../utils/matchHelpers';
 
 interface TeamRosterTabProps {
   side: TeamSide;
   team: TeamSheet;
   mediaItems: MatchMediaItem[];
+  teamSubs: SubEvent[];
   onChangeTeam: (nextTeam: TeamSheet) => void;
   onSaveMediaThumbnail: (side: TeamSide, fileName: string, mimeType: string, dataUrl: string) => Promise<void>;
   onDeleteMedia: (mediaId: string) => Promise<void>;
@@ -35,6 +41,7 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
   side,
   team,
   mediaItems,
+  teamSubs,
   onChangeTeam,
   onSaveMediaThumbnail,
   onDeleteMedia,
@@ -192,39 +199,63 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
 
   const sideMedia = mediaItems.filter((item) => item.side === side);
 
-  const renderPlayerRow = (group: 'titulares' | 'suplentes', idx: number, p: PlayerEntry) => (
-    <div
-      key={`${group}-${idx}`}
-      className="flex items-center gap-1.5 bg-slate-950/80 border border-slate-800 rounded-xl p-1.5"
-    >
-      <input
-        type="text"
-        value={p.num}
-        placeholder="#"
-        aria-label="Dorsal"
-        onChange={(e) => updatePlayer(group, idx, (prev) => ({ ...prev, num: e.target.value }))}
-        className="w-10 h-10 bg-slate-900 border border-slate-700 rounded-lg text-center font-mono font-bold text-xs text-white shrink-0 focus:border-emerald-500 focus:outline-none"
-      />
-      <input
-        type="text"
-        value={p.nombre}
-        placeholder="Nombre del jugador..."
-        aria-label="Nombre del jugador"
-        onChange={(e) => updatePlayer(group, idx, (prev) => ({ ...prev, nombre: e.target.value }))}
-        className="flex-1 min-w-0 h-10 bg-slate-900 border border-slate-700 rounded-lg px-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
-      />
-      <button
-        type="button"
-        title="Cambio"
-        onClick={() => updatePlayer(group, idx, (prev) => ({ ...prev, camb: !prev.camb }))}
-        className={`w-10 h-10 rounded-lg font-bold text-xs flex items-center justify-center shrink-0 transition-colors ${
-          p.camb
-            ? 'bg-sky-600 text-white'
-            : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white'
+  const findPlayerSub = (group: 'titulares' | 'suplentes', p: PlayerEntry): SubEvent | undefined => {
+    const label = formatPlayerLabel(p);
+    return teamSubs.find((s) =>
+      group === 'titulares' ? s.sale === label : s.entra === label
+    );
+  };
+
+  const renderPlayerRow = (group: 'titulares' | 'suplentes', idx: number, p: PlayerEntry) => {
+    const linkedSub = findPlayerSub(group, p);
+    const isSubbed = p.camb || Boolean(linkedSub);
+
+    return (
+      <div
+        key={`${group}-${idx}`}
+        className={`flex items-center gap-1.5 rounded-xl p-1.5 border transition-colors ${
+          isSubbed
+            ? 'bg-sky-950/25 border-sky-500/40'
+            : 'bg-slate-950/80 border-slate-800'
         }`}
       >
-        <RefreshCw className="w-3.5 h-3.5" />
-      </button>
+        <input
+          type="text"
+          value={p.num}
+          placeholder="#"
+          aria-label="Dorsal"
+          onChange={(e) => updatePlayer(group, idx, (prev) => ({ ...prev, num: e.target.value }))}
+          className="w-10 h-10 bg-slate-900 border border-slate-700 rounded-lg text-center font-mono font-bold text-xs text-white shrink-0 focus:border-emerald-500 focus:outline-none"
+        />
+        <input
+          type="text"
+          value={p.nombre}
+          placeholder="Nombre del jugador..."
+          aria-label="Nombre del jugador"
+          onChange={(e) => updatePlayer(group, idx, (prev) => ({ ...prev, nombre: e.target.value }))}
+          className="flex-1 min-w-0 h-10 bg-slate-900 border border-slate-700 rounded-lg px-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+        />
+        <button
+          type="button"
+          title={
+            linkedSub
+              ? `${group === 'titulares' ? 'Salió' : 'Ingresó'} (${linkedSub.minuto})`
+              : 'Cambio'
+          }
+          onClick={() => updatePlayer(group, idx, (prev) => ({ ...prev, camb: !prev.camb }))}
+          className={`w-10 h-10 rounded-lg font-bold text-[10px] flex flex-col items-center justify-center shrink-0 transition-colors ${
+            isSubbed
+              ? 'bg-sky-600 text-white'
+              : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white'
+          }`}
+        >
+          <RefreshCw className="w-3 h-3" />
+          {isSubbed && (
+            <span className="leading-none mt-0.5 font-mono">
+              {group === 'titulares' ? 'SAL' : 'ENT'}
+            </span>
+          )}
+        </button>
       <button
         type="button"
         title="Goles (clic suma, clic derecho resta)"
@@ -274,7 +305,8 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
         <span className={`w-3 h-4 rounded-[2px] ${p.tr ? 'bg-white' : 'bg-rose-500/50'}`} />
       </button>
     </div>
-  );
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -476,12 +508,19 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
             {lineSlices.map((row, rIdx) => (
               <div key={rIdx} className="flex justify-around items-center w-full z-10">
                 {row.map((p, pIdx) => (
-                  <div key={pIdx} className="flex flex-col items-center">
+                  <div key={pIdx} className="flex flex-col items-center relative">
                     <div
-                      className={`w-8 h-8 rounded-full border-2 flex items-center justify-center font-mono font-bold text-xs shadow ${badgeBg}`}
+                      className={`w-8 h-8 rounded-full border-2 flex items-center justify-center font-mono font-bold text-xs shadow ${badgeBg} ${
+                        p.camb ? 'opacity-75 ring-2 ring-sky-400' : ''
+                      }`}
                     >
                       {p.num || '?'}
                     </div>
+                    {p.gol > 0 && (
+                      <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 border border-slate-950 text-[9px] font-mono font-bold text-white flex items-center justify-center">
+                        {p.gol}
+                      </span>
+                    )}
                     <span className="mt-0.5 px-1.5 py-0.5 bg-slate-950/90 text-white text-[10px] font-medium rounded max-w-[74px] truncate">
                       {p.nombre || 'Titular'}
                     </span>
@@ -525,6 +564,32 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Sustituciones registradas del equipo */}
+      {teamSubs.length > 0 && (
+        <div className="bg-slate-900 border border-sky-500/35 rounded-2xl p-4 space-y-2.5">
+          <h3 className="text-xs font-bold text-sky-400 flex items-center gap-2">
+            <ArrowLeftRight className="w-4 h-4" />
+            Sustituciones Aplicadas ({teamSubs.length})
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {teamSubs.map((s) => (
+              <div
+                key={s.id}
+                className="flex flex-wrap items-center gap-2 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-xs"
+              >
+                <span className="font-mono font-bold text-sky-400 shrink-0">{s.minuto}</span>
+                <span className="text-rose-400 inline-flex items-center gap-1">
+                  <ArrowDown className="w-3 h-3" /> {s.sale}
+                </span>
+                <span className="text-emerald-400 inline-flex items-center gap-1">
+                  <ArrowUp className="w-3 h-3" /> {s.entra}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

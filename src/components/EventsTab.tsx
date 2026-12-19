@@ -1,15 +1,38 @@
 import React, { useState } from 'react';
 import { ArrowDown, ArrowLeftRight, ArrowUp, Clock, Plus, Trophy, X } from 'lucide-react';
-import type { MatchSheet, TeamSide } from '../types';
-import { getFormattedClockInfo } from '../utils/matchHelpers';
+import type { MatchSheet, PlayerEntry, TeamSide } from '../types';
+import { formatPlayerLabel, getFormattedClockInfo } from '../utils/matchHelpers';
+
+export interface PlayerSelectionRef {
+  group: 'titulares' | 'suplentes';
+  index: number;
+}
 
 interface EventsTabProps {
   match: MatchSheet;
-  onAddGoal: (team: TeamSide, minuto: string, jugador: string) => void;
+  onAddGoal: (
+    team: TeamSide,
+    minuto: string,
+    playerRef: PlayerSelectionRef,
+    jugadorLabel: string
+  ) => void;
   onRemoveGoal: (id: string) => void;
-  onAddSub: (team: TeamSide, minuto: string, sale: string, entra: string) => void;
+  onAddSub: (
+    team: TeamSide,
+    minuto: string,
+    outIndex: number,
+    inIndex: number,
+    saleLabel: string,
+    entraLabel: string
+  ) => void;
   onRemoveSub: (id: string) => void;
   onNotify: (msg: string, tone?: 'success' | 'warning' | 'error') => void;
+}
+
+function formatOptionText(p: PlayerEntry, fallbackRole: string): string {
+  const num = p.num.trim() || '?';
+  const nombre = p.nombre.trim();
+  return nombre ? `#${num} · ${nombre}` : `#${num} (${fallbackRole})`;
 }
 
 export const EventsTab: React.FC<EventsTabProps> = ({
@@ -24,39 +47,65 @@ export const EventsTab: React.FC<EventsTabProps> = ({
 
   const [goalTeam, setGoalTeam] = useState<TeamSide>('local');
   const [goalMinute, setGoalMinute] = useState('');
-  const [goalPlayer, setGoalPlayer] = useState('');
+  const [goalPlayerValue, setGoalPlayerValue] = useState('');
 
   const [subTeam, setSubTeam] = useState<TeamSide>('local');
   const [subMinute, setSubMinute] = useState('');
-  const [subOut, setSubOut] = useState('');
-  const [subIn, setSubIn] = useState('');
+  const [subOutIndex, setSubOutIndex] = useState('');
+  const [subInIndex, setSubInIndex] = useState('');
+
+  const goalRoster = match[goalTeam];
+  const subRoster = match[subTeam];
 
   const handleGoalSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedPlayer = goalPlayer.trim();
-    if (!trimmedPlayer) {
-      onNotify('Ingresa el nombre o dorsal del jugador que anotó.', 'warning');
+    if (!goalPlayerValue) {
+      onNotify('Selecciona el jugador que anotó el gol.', 'warning');
       return;
     }
+    const [groupRaw, idxRaw] = goalPlayerValue.split(':');
+    const group = groupRaw === 'suplentes' ? 'suplentes' : 'titulares';
+    const index = Number(idxRaw);
+    const player = goalRoster[group][index];
+    if (!player) {
+      onNotify('Selecciona un jugador válido de la nómina.', 'warning');
+      return;
+    }
+
     const min = goalMinute.trim() || clockInfo.eventMinuteStr;
-    onAddGoal(goalTeam, min, trimmedPlayer);
+    const label = formatPlayerLabel(player);
+    onAddGoal(goalTeam, min, { group, index }, label);
     setGoalMinute('');
-    setGoalPlayer('');
+    setGoalPlayerValue('');
   };
 
   const handleSubSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const sOut = subOut.trim();
-    const sIn = subIn.trim();
-    if (!sOut || !sIn) {
-      onNotify('Completa el jugador que sale y el jugador que entra.', 'warning');
+    if (subOutIndex === '' || subInIndex === '') {
+      onNotify('Selecciona el titular que sale y el suplente que entra.', 'warning');
       return;
     }
+    const outIdx = Number(subOutIndex);
+    const inIdx = Number(subInIndex);
+    const outPlayer = subRoster.titulares[outIdx];
+    const inPlayer = subRoster.suplentes[inIdx];
+    if (!outPlayer || !inPlayer) {
+      onNotify('Selecciona jugadores válidos de titulares y suplentes.', 'warning');
+      return;
+    }
+
     const min = subMinute.trim() || clockInfo.eventMinuteStr;
-    onAddSub(subTeam, min, sOut, sIn);
+    onAddSub(
+      subTeam,
+      min,
+      outIdx,
+      inIdx,
+      formatPlayerLabel(outPlayer),
+      formatPlayerLabel(inPlayer)
+    );
     setSubMinute('');
-    setSubOut('');
-    setSubIn('');
+    setSubOutIndex('');
+    setSubInIndex('');
   };
 
   return (
@@ -78,10 +127,17 @@ export const EventsTab: React.FC<EventsTabProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleGoalSubmit} className="grid grid-cols-12 gap-2 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
+        <form
+          onSubmit={handleGoalSubmit}
+          className="grid grid-cols-12 gap-2 bg-slate-950/70 p-3 rounded-xl border border-slate-800"
+        >
           <select
+            aria-label="Equipo que anotó"
             value={goalTeam}
-            onChange={(e) => setGoalTeam(e.target.value as TeamSide)}
+            onChange={(e) => {
+              setGoalTeam(e.target.value as TeamSide);
+              setGoalPlayerValue('');
+            }}
             className="col-span-4 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs font-semibold text-white"
           >
             <option value="local">Local</option>
@@ -89,18 +145,34 @@ export const EventsTab: React.FC<EventsTabProps> = ({
           </select>
           <input
             type="text"
+            aria-label="Minuto del gol"
             value={goalMinute}
             onChange={(e) => setGoalMinute(e.target.value)}
             placeholder="Min'"
             className="col-span-3 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs font-mono text-white text-center"
           />
-          <input
-            type="text"
-            value={goalPlayer}
-            onChange={(e) => setGoalPlayer(e.target.value)}
-            placeholder="# y Nombre Jugador"
+          <select
+            aria-label="Jugador goleador"
+            value={goalPlayerValue}
+            onChange={(e) => setGoalPlayerValue(e.target.value)}
             className="col-span-5 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs text-white"
-          />
+          >
+            <option value="">Selecciona jugador...</option>
+            <optgroup label={`Titulares · ${goalRoster.nombre || 'Equipo'}`}>
+              {goalRoster.titulares.map((p, idx) => (
+                <option key={`gt-${idx}`} value={`titulares:${idx}`}>
+                  {formatOptionText(p, 'Titular')}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label={`Suplentes · ${goalRoster.nombre || 'Equipo'}`}>
+              {goalRoster.suplentes.map((p, idx) => (
+                <option key={`gs-${idx}`} value={`suplentes:${idx}`}>
+                  {formatOptionText(p, 'Suplente')}
+                </option>
+              ))}
+            </optgroup>
+          </select>
           <button
             type="submit"
             className="col-span-12 min-h-[42px] mt-1 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-2 transition-colors"
@@ -129,11 +201,15 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                   >
                     {g.team === 'local' ? 'Local' : 'Visitante'}
                   </span>
-                  <span className="text-slate-500" aria-hidden="true">·</span>
+                  <span className="text-slate-500" aria-hidden="true">
+                    ·
+                  </span>
                   <span className="font-mono font-bold text-emerald-400 shrink-0">
                     {g.minuto}
                   </span>
-                  <span className="text-slate-500" aria-hidden="true">·</span>
+                  <span className="text-slate-500" aria-hidden="true">
+                    ·
+                  </span>
                   <span className="font-medium text-white truncate">{g.jugador}</span>
                 </div>
                 <button
@@ -167,36 +243,59 @@ export const EventsTab: React.FC<EventsTabProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubSubmit} className="grid grid-cols-12 gap-2 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
+        <form
+          onSubmit={handleSubSubmit}
+          className="grid grid-cols-12 gap-2 bg-slate-950/70 p-3 rounded-xl border border-slate-800"
+        >
           <select
+            aria-label="Equipo de la sustitución"
             value={subTeam}
-            onChange={(e) => setSubTeam(e.target.value as TeamSide)}
-            className="col-span-6 sm:col-span-4 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs font-semibold text-white"
+            onChange={(e) => {
+              setSubTeam(e.target.value as TeamSide);
+              setSubOutIndex('');
+              setSubInIndex('');
+            }}
+            className="col-span-7 sm:col-span-4 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs font-semibold text-white"
           >
             <option value="local">Local</option>
             <option value="visitante">Visitante</option>
           </select>
           <input
             type="text"
+            aria-label="Minuto de la sustitución"
             value={subMinute}
             onChange={(e) => setSubMinute(e.target.value)}
             placeholder="Min'"
-            className="col-span-6 sm:col-span-2 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs font-mono text-white text-center"
+            className="col-span-5 sm:col-span-2 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs font-mono text-white text-center"
           />
-          <input
-            type="text"
-            value={subOut}
-            onChange={(e) => setSubOut(e.target.value)}
-            placeholder="Sale (# / Nombre)"
-            className="col-span-6 sm:col-span-3 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs text-rose-300"
-          />
-          <input
-            type="text"
-            value={subIn}
-            onChange={(e) => setSubIn(e.target.value)}
-            placeholder="Entra (# / Nombre)"
-            className="col-span-6 sm:col-span-3 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs text-emerald-300"
-          />
+          <select
+            aria-label="Jugador titular que sale"
+            value={subOutIndex}
+            onChange={(e) => setSubOutIndex(e.target.value)}
+            className="col-span-6 sm:col-span-3 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2 text-xs text-rose-300"
+          >
+            <option value="">Sale (Titular)...</option>
+            {subRoster.titulares.map((p, idx) => (
+              <option key={`so-${idx}`} value={String(idx)}>
+                {formatOptionText(p, 'Titular')}
+                {p.camb ? ' [Salió]' : ''}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Jugador suplente que entra"
+            value={subInIndex}
+            onChange={(e) => setSubInIndex(e.target.value)}
+            className="col-span-6 sm:col-span-3 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2 text-xs text-emerald-300"
+          >
+            <option value="">Entra (Suplente)...</option>
+            {subRoster.suplentes.map((p, idx) => (
+              <option key={`si-${idx}`} value={String(idx)}>
+                {formatOptionText(p, 'Suplente')}
+                {p.camb ? ' [Ingresó]' : ''}
+              </option>
+            ))}
+          </select>
           <button
             type="submit"
             className="col-span-12 min-h-[42px] mt-1 bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-2 transition-colors"
@@ -225,7 +324,9 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                   >
                     {s.team === 'local' ? 'Local' : 'Visitante'}
                   </span>
-                  <span className="text-slate-500" aria-hidden="true">·</span>
+                  <span className="text-slate-500" aria-hidden="true">
+                    ·
+                  </span>
                   <span className="font-mono font-bold text-sky-400 shrink-0">{s.minuto}</span>
                   <span className="text-rose-400 inline-flex items-center gap-1">
                     <ArrowDown className="w-3 h-3" /> {s.sale}

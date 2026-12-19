@@ -48,8 +48,10 @@ import {
   buildUserProfilePayload,
   createBlankMatch,
   ensureMatchSchema,
+  formatPlayerLabel,
   getComputedScore,
   getFormattedClockInfo,
+  inferStatPeriodField,
 } from './utils/matchHelpers';
 import { SignaturePad } from './components/SignaturePad';
 import { TeamRosterTab } from './components/TeamRosterTab';
@@ -1345,6 +1347,7 @@ export default function App() {
             side="local"
             team={currentMatch.local}
             mediaItems={mediaItems}
+            teamSubs={currentMatch.cambiosEventos.filter((s) => s.team === 'local')}
             onChangeTeam={(local: TeamSheet) => updateCurrentMatch((m) => ({ ...m, local }))}
             onSaveMediaThumbnail={handleSaveMediaThumbnail}
             onDeleteMedia={handleDeleteMedia}
@@ -1358,6 +1361,7 @@ export default function App() {
             side="visitante"
             team={currentMatch.visitante}
             mediaItems={mediaItems}
+            teamSubs={currentMatch.cambiosEventos.filter((s) => s.team === 'visitante')}
             onChangeTeam={(visitante: TeamSheet) => updateCurrentMatch((m) => ({ ...m, visitante }))}
             onSaveMediaThumbnail={handleSaveMediaThumbnail}
             onDeleteMedia={handleDeleteMedia}
@@ -1399,37 +1403,191 @@ export default function App() {
         {currentMatch && activeTab === 'incidencias' && (
           <EventsTab
             match={currentMatch}
-            onAddGoal={(team, minuto, jugador) => {
-              updateCurrentMatch((m) => ({
-                ...m,
-                golesEventos: [
-                  ...m.golesEventos,
-                  { id: `g_${Date.now()}`, team, minuto, jugador },
-                ],
-              }));
-              showToast('Gol agregado a la planilla.', 'success');
+            onAddGoal={(team, minuto, playerRef, jugador) => {
+              updateCurrentMatch((m) => {
+                const targetTeam = m[team];
+                const nextGroup = targetTeam[playerRef.group].map((p, idx) =>
+                  idx === playerRef.index ? { ...p, gol: Math.min(20, (p.gol || 0) + 1) } : p
+                );
+                const periodField = inferStatPeriodField(team, minuto, m.reloj.periodo);
+                return {
+                  ...m,
+                  manualScoreLocal:
+                    !m.autoCalcGoals && team === 'local'
+                      ? m.manualScoreLocal + 1
+                      : m.manualScoreLocal,
+                  manualScoreVisit:
+                    !m.autoCalcGoals && team === 'visitante'
+                      ? m.manualScoreVisit + 1
+                      : m.manualScoreVisit,
+                  [team]: {
+                    ...targetTeam,
+                    [playerRef.group]: nextGroup,
+                  },
+                  stats: {
+                    ...m.stats,
+                    goles: {
+                      ...m.stats.goles,
+                      [periodField]: (m.stats.goles[periodField] || 0) + 1,
+                    },
+                  },
+                  golesEventos: [
+                    ...m.golesEventos,
+                    { id: `g_${Date.now()}`, team, minuto, jugador },
+                  ],
+                };
+              });
+              showToast('Gol registrado y marcador actualizado.', 'success');
             }}
             onRemoveGoal={(id) =>
-              updateCurrentMatch((m) => ({
-                ...m,
-                golesEventos: m.golesEventos.filter((g) => g.id !== id),
-              }))
+              updateCurrentMatch((m) => {
+                const removed = m.golesEventos.find((g) => g.id === id);
+                if (!removed) return m;
+
+                const side = removed.team;
+                const primaryField = inferStatPeriodField(side, removed.minuto, m.reloj.periodo);
+                const fallbackField =
+                  side === 'local'
+                    ? primaryField === 'local1T'
+                      ? 'local2T'
+                      : 'local1T'
+                    : primaryField === 'visit1T'
+                      ? 'visit2T'
+                      : 'visit1T';
+
+                const nextGolesStat = { ...m.stats.goles };
+                if (nextGolesStat[primaryField] > 0) {
+                  nextGolesStat[primaryField] -= 1;
+                } else if (nextGolesStat[fallbackField] > 0) {
+                  nextGolesStat[fallbackField] -= 1;
+                }
+
+                const targetTeam = m[side];
+                let decremented = false;
+                const decList = (list: TeamSheet['titulares']) =>
+                  list.map((p) => {
+                    if (!decremented && p.gol > 0 && formatPlayerLabel(p) === removed.jugador) {
+                      decremented = true;
+                      return { ...p, gol: p.gol - 1 };
+                    }
+                    return p;
+                  });
+
+                const nextTitulares = decList(targetTeam.titulares);
+                const nextSuplentes = decList(targetTeam.suplentes);
+
+                return {
+                  ...m,
+                  manualScoreLocal:
+                    !m.autoCalcGoals && side === 'local'
+                      ? Math.max(0, m.manualScoreLocal - 1)
+                      : m.manualScoreLocal,
+                  manualScoreVisit:
+                    !m.autoCalcGoals && side === 'visitante'
+                      ? Math.max(0, m.manualScoreVisit - 1)
+                      : m.manualScoreVisit,
+                  [side]: {
+                    ...targetTeam,
+                    titulares: nextTitulares,
+                    suplentes: nextSuplentes,
+                  },
+                  stats: {
+                    ...m.stats,
+                    goles: nextGolesStat,
+                  },
+                  golesEventos: m.golesEventos.filter((g) => g.id !== id),
+                };
+              })
             }
-            onAddSub={(team, minuto, sale, entra) => {
-              updateCurrentMatch((m) => ({
-                ...m,
-                cambiosEventos: [
-                  ...m.cambiosEventos,
-                  { id: `s_${Date.now()}`, team, minuto, sale, entra },
-                ],
-              }));
-              showToast('Sustitución registrada en planilla.', 'success');
+            onAddSub={(team, minuto, outIndex, inIndex, sale, entra) => {
+              updateCurrentMatch((m) => {
+                const targetTeam = m[team];
+                const nextTitulares = targetTeam.titulares.map((p, idx) =>
+                  idx === outIndex ? { ...p, camb: true } : p
+                );
+                const nextSuplentes = targetTeam.suplentes.map((p, idx) =>
+                  idx === inIndex ? { ...p, camb: true } : p
+                );
+                const periodField = inferStatPeriodField(team, minuto, m.reloj.periodo);
+
+                return {
+                  ...m,
+                  [team]: {
+                    ...targetTeam,
+                    titulares: nextTitulares,
+                    suplentes: nextSuplentes,
+                  },
+                  stats: {
+                    ...m.stats,
+                    cambios: {
+                      ...m.stats.cambios,
+                      [periodField]: (m.stats.cambios[periodField] || 0) + 1,
+                    },
+                  },
+                  cambiosEventos: [
+                    ...m.cambiosEventos,
+                    { id: `s_${Date.now()}`, team, minuto, sale, entra },
+                  ],
+                };
+              });
+              showToast('Sustitución registrada y aplicada al equipo.', 'success');
             }}
             onRemoveSub={(id) =>
-              updateCurrentMatch((m) => ({
-                ...m,
-                cambiosEventos: m.cambiosEventos.filter((s) => s.id !== id),
-              }))
+              updateCurrentMatch((m) => {
+                const removed = m.cambiosEventos.find((s) => s.id === id);
+                if (!removed) return m;
+
+                const side = removed.team;
+                const remainingSubs = m.cambiosEventos.filter((s) => s.id !== id);
+                const remainingTeamSubs = remainingSubs.filter((s) => s.team === side);
+
+                const primaryField = inferStatPeriodField(side, removed.minuto, m.reloj.periodo);
+                const fallbackField =
+                  side === 'local'
+                    ? primaryField === 'local1T'
+                      ? 'local2T'
+                      : 'local1T'
+                    : primaryField === 'visit1T'
+                      ? 'visit2T'
+                      : 'visit1T';
+
+                const nextCambiosStat = { ...m.stats.cambios };
+                if (nextCambiosStat[primaryField] > 0) {
+                  nextCambiosStat[primaryField] -= 1;
+                } else if (nextCambiosStat[fallbackField] > 0) {
+                  nextCambiosStat[fallbackField] -= 1;
+                }
+
+                const targetTeam = m[side];
+                const nextTitulares = targetTeam.titulares.map((p) => {
+                  const label = formatPlayerLabel(p);
+                  if (label === removed.sale && !remainingTeamSubs.some((s) => s.sale === label)) {
+                    return { ...p, camb: false };
+                  }
+                  return p;
+                });
+                const nextSuplentes = targetTeam.suplentes.map((p) => {
+                  const label = formatPlayerLabel(p);
+                  if (label === removed.entra && !remainingTeamSubs.some((s) => s.entra === label)) {
+                    return { ...p, camb: false };
+                  }
+                  return p;
+                });
+
+                return {
+                  ...m,
+                  [side]: {
+                    ...targetTeam,
+                    titulares: nextTitulares,
+                    suplentes: nextSuplentes,
+                  },
+                  stats: {
+                    ...m.stats,
+                    cambios: nextCambiosStat,
+                  },
+                  cambiosEventos: remainingSubs,
+                };
+              })
             }
             onNotify={showToast}
           />

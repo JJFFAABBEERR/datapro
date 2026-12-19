@@ -321,6 +321,39 @@ export function getFormattedClockInfo(match: MatchSheet) {
   return { mmss, mins, secs, eventMinuteStr };
 }
 
+export function formatPlayerLabel(player: Pick<PlayerEntry, 'num' | 'nombre'>): string {
+  const num = player.num.trim();
+  const nombre = player.nombre.trim();
+  if (num && nombre) return `#${num} ${nombre}`;
+  if (num) return `#${num}`;
+  if (nombre) return nombre;
+  return 'Jugador';
+}
+
+export function inferStatPeriodField(
+  side: TeamSide,
+  minuto: string,
+  currentClockPeriod: MatchSheet['reloj']['periodo']
+): 'local1T' | 'local2T' | 'visit1T' | 'visit2T' {
+  const upper = minuto.toUpperCase();
+  let isSecondHalf = currentClockPeriod !== '1T';
+  if (upper.includes('1T')) {
+    isSecondHalf = false;
+  } else if (upper.includes('2T') || upper.includes('90+')) {
+    isSecondHalf = true;
+  } else {
+    const matchNum = upper.match(/\d+/);
+    if (matchNum) {
+      const mins = Number(matchNum[0]);
+      if (Number.isFinite(mins) && mins > 45) {
+        isSecondHalf = true;
+      }
+    }
+  }
+  if (side === 'local') return isSecondHalf ? 'local2T' : 'local1T';
+  return isSecondHalf ? 'visit2T' : 'visit1T';
+}
+
 export function compressImageFile(
   file: File,
   maxWidth = 1400,
