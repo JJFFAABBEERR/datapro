@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { auth } from '../firebase';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -29,6 +30,7 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       let friendlyMessage = this.state.message;
+      const projectId = auth.app.options.projectId || '';
       try {
         const parsed = JSON.parse(this.state.message) as {
           error?: string;
@@ -38,7 +40,7 @@ export class ErrorBoundary extends React.Component<
         if (parsed?.error) {
           friendlyMessage = `Error de sincronización (${parsed.operationType || 'operación'}${
             parsed.path ? ` en ${parsed.path}` : ''
-          }): ${parsed.error}`;
+          }${projectId ? ` | proyecto: ${projectId}` : ''}): ${parsed.error}`;
         }
       } catch {
         // Keep original message

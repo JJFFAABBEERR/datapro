@@ -407,6 +407,7 @@ export default function App() {
     if (profileInFlightRef.current) return;
     profileInFlightRef.current = true;
     const userPath = `users/${targetUser.uid}`;
+    let currentOp: OperationType = OperationType.GET;
     try {
       if (!isOnlineRef.current) {
         await enableFirestoreNetwork();
@@ -414,20 +415,24 @@ export default function App() {
       const userRefDoc = doc(db, 'users', targetUser.uid);
       const snap = await getDoc(userRefDoc);
       if (!snap.exists()) {
+        currentOp = OperationType.CREATE;
         try {
           await setDoc(userRefDoc, buildUserProfilePayload(targetUser, true));
         } catch (createErr) {
           if (getFirestoreErrorCode(createErr) === 'already-exists') {
+            currentOp = OperationType.UPDATE;
             await updateDoc(userRefDoc, buildUserProfilePayload(targetUser, false));
           } else {
             throw createErr;
           }
         }
       } else {
+        currentOp = OperationType.UPDATE;
         try {
           await updateDoc(userRefDoc, buildUserProfilePayload(targetUser, false));
         } catch (updateErr) {
           if (getFirestoreErrorCode(updateErr) === 'not-found') {
+            currentOp = OperationType.CREATE;
             await setDoc(userRefDoc, buildUserProfilePayload(targetUser, true));
           } else {
             throw updateErr;
@@ -464,7 +469,7 @@ export default function App() {
         return;
       }
       try {
-        handleFirestoreError(err, OperationType.WRITE, userPath);
+        handleFirestoreError(err, currentOp, userPath);
       } catch (structuredErr) {
         setFatalError(structuredErr as Error);
       }
@@ -705,6 +710,8 @@ export default function App() {
         msg = 'Inicio de sesión cancelado. Toca "Conectar Google" para intentarlo de nuevo.';
       } else if (code === 'auth/unauthorized-domain') {
         msg = `Este dominio (${window.location.hostname}) no está autorizado en Firebase Auth.`;
+      } else if (code === 'auth/operation-not-allowed') {
+        msg = 'El inicio de sesión con Google está deshabilitado en Firebase. Actívalo en Authentication → Sign-in method → Google.';
       } else if (code === 'auth/network-request-failed') {
         msg = 'Error de red al conectar con Google. Revisa tu conexión e intenta de nuevo.';
       }
