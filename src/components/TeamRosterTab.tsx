@@ -5,11 +5,14 @@ import {
   ArrowUp,
   Camera,
   CheckCircle2,
+  ClipboardCopy,
+  FileSpreadsheet,
   Image as ImageIcon,
   Loader2,
   RefreshCw,
   Trash2,
   TriangleAlert,
+  Upload,
 } from 'lucide-react';
 import type {
   MatchMediaItem,
@@ -24,6 +27,8 @@ import {
   compressThumbnailDataUrl,
   FORMATIONS,
   formatPlayerLabel,
+  parseRosterCsv,
+  ROSTER_CSV_EXTRACTION_PROMPT,
 } from '../utils/matchHelpers';
 
 interface TeamRosterTabProps {
@@ -47,8 +52,9 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
   onDeleteMedia,
   onNotify,
 }) => {
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputId = `roster-camera-${side}`;
+  const galleryInputId = `roster-gallery-${side}`;
 
   const [scanState, setScanState] = useState<{
     status: 'idle' | 'scanning' | 'done' | 'error';
@@ -61,6 +67,9 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
     message: '',
     detail: '',
   });
+  const [csvPanelOpen, setCsvPanelOpen] = useState(false);
+  const [csvText, setCsvText] = useState('');
+  const [csvError, setCsvError] = useState('');
 
   const isLocal = side === 'local';
   const titleLabel = isLocal ? 'Equipo Local' : 'Equipo Visitante';
@@ -113,9 +122,17 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
         }),
       });
 
-      const payload = (await response.json()) as ScanRosterResponse & { error?: string };
-      if (!response.ok) {
-        throw new Error(payload.error || `Error del servidor (${response.status})`);
+      const rawRespText = await response.text();
+      let payload: (ScanRosterResponse & { error?: string }) | null = null;
+      try {
+        payload = JSON.parse(rawRespText) as ScanRosterResponse & { error?: string };
+      } catch {
+        throw new Error(
+          'El servidor de escaneo no respondió correctamente. Usa "Importar CSV" para cargar los jugadores de inmediato.'
+        );
+      }
+      if (!response.ok || !payload) {
+        throw new Error(payload?.error || `Error del servidor (${response.status})`);
       }
 
       const nextTitulares = [...team.titulares];
@@ -183,6 +200,75 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
         detail: msg,
       }));
       onNotify(msg, 'error');
+    }
+  };
+
+  const applyCsvText = (rawContent: string) => {
+    setCsvError('');
+    try {
+      const parsed = parseRosterCsv(rawContent);
+      const nextTitulares = team.titulares.map((existing, idx) => {
+        const item = parsed.titulares[idx];
+        if (!item) return existing;
+        return {
+          ...existing,
+          num: item.num || existing.num,
+          nombre: item.nombre,
+        };
+      });
+      const nextSuplentes = team.suplentes.map((existing, idx) => {
+        const item = parsed.suplentes[idx];
+        if (!item) return existing;
+        return {
+          ...existing,
+          num: item.num || existing.num,
+          nombre: item.nombre,
+        };
+      });
+
+      const nextTeam: TeamSheet = {
+        ...team,
+        dt: parsed.dt || team.dt,
+        at: parsed.at || team.at,
+        pf: parsed.pf || team.pf,
+        titulares: nextTitulares,
+        suplentes: nextSuplentes,
+      };
+      onChangeTeam(nextTeam);
+      setCsvPanelOpen(false);
+      setCsvText('');
+      onNotify(
+        `CSV importado: ${parsed.titulares.length} titulares y ${parsed.suplentes.length} suplentes cargados.`,
+        'success'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo leer el formato CSV.';
+      setCsvError(msg);
+      onNotify(msg, 'error');
+    }
+  };
+
+  const handleCsvFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setCsvText(text);
+      applyCsvText(text);
+    } catch {
+      const msg = 'No se pudo leer el archivo CSV seleccionado.';
+      setCsvError(msg);
+      onNotify(msg, 'error');
+    }
+  };
+
+  const handleCopyPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(ROSTER_CSV_EXTRACTION_PROMPT);
+      onNotify('Prompt de extracción CSV copiado al portapapeles.', 'success');
+    } catch {
+      onNotify('No se pudo copiar automáticamente; revisa permisos del navegador.', 'warning');
     }
   };
 
@@ -300,52 +386,139 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
   return (
     <div className="space-y-4">
       <input
-        ref={cameraInputRef}
+        id={cameraInputId}
         type="file"
         accept="image/*"
         capture="environment"
         onChange={handleImageSelected}
-        className="hidden"
+        className="sr-only"
       />
       <input
-        ref={galleryInputRef}
+        id={galleryInputId}
         type="file"
         accept="image/*"
         onChange={handleImageSelected}
-        className="hidden"
+        className="sr-only"
+      />
+      <input
+        ref={csvFileInputRef}
+        type="file"
+        accept=".csv,text/csv,.txt"
+        onChange={handleCsvFileSelected}
+        className="sr-only"
       />
 
-      {/* Escáner de Planilla con Gemini IA */}
+      {/* Escáner de Planilla e Importación CSV */}
       <div className="bg-slate-900 border border-emerald-500/35 rounded-2xl p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-emerald-400 flex items-center gap-2">
               <Camera className="w-4 h-4" />
-              Escaneo de Nómina con Gemini IA
+              Escaneo de Nómina o Importación CSV
             </h3>
             <p className="text-xs text-slate-300 mt-0.5">
-              Captura una foto o selecciona una imagen de tu galería para extraer cuerpo técnico, titulares y suplentes.
+              Escanea la planilla con Gemini IA o sube/pega directamente los datos en formato CSV.
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => cameraInputRef.current?.click()}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white font-semibold text-xs flex items-center gap-2 transition-all whitespace-nowrap shrink-0"
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <label
+              htmlFor={cameraInputId}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white font-semibold text-xs flex items-center gap-2 transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Camera className="w-4 h-4" />
               Cámara
-            </button>
-            <button
-              type="button"
-              onClick={() => galleryInputRef.current?.click()}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] text-slate-200 border border-slate-700 font-semibold text-xs flex items-center gap-2 transition-all whitespace-nowrap shrink-0"
+            </label>
+            <label
+              htmlFor={galleryInputId}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] text-slate-200 border border-slate-700 font-semibold text-xs flex items-center gap-2 transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ImageIcon className="w-4 h-4 text-amber-400" />
               Fototeca
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setCsvPanelOpen((prev) => !prev);
+                setCsvError('');
+              }}
+              className={`min-h-[44px] px-3.5 py-2 rounded-xl border font-semibold text-xs flex items-center gap-2 transition-all whitespace-nowrap shrink-0 ${
+                csvPanelOpen
+                  ? 'bg-sky-600 border-sky-400 text-white'
+                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-sky-300'
+              }`}
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Importar CSV
             </button>
           </div>
         </div>
+
+        {csvPanelOpen && (
+          <div className="bg-slate-950/90 border border-sky-500/35 rounded-xl p-3.5 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="text-xs text-slate-300">
+                Pega el bloque CSV (<span className="font-mono text-sky-300">Numero,Nombre,Rol,Tecnico,Asistente,Preparador</span> o <span className="font-mono text-sky-300">Numero,Nombre</span>) o sube un archivo <span className="font-mono">.csv</span>.
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPrompt()}
+                  className="h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <ClipboardCopy className="w-3.5 h-3.5 text-amber-400" />
+                  Copiar prompt CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => csvFileInputRef.current?.click()}
+                  className="h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Subir .csv
+                </button>
+              </div>
+            </div>
+
+            <textarea
+              rows={5}
+              value={csvText}
+              onChange={(e) => {
+                setCsvText(e.target.value);
+                if (csvError) setCsvError('');
+              }}
+              placeholder={`Numero,Nombre,Rol,Tecnico,Asistente,Preparador\n1,Carlos Pérez,Titular,Luis Gómez,Jorge Ruiz,Andrés Díaz\n12,Mateo Silva,Sustituto,Luis Gómez,Jorge Ruiz,Andrés Díaz`}
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs font-mono text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+            />
+
+            {csvError && (
+              <div className="text-xs text-rose-400 flex items-center gap-1.5">
+                <TriangleAlert className="w-3.5 h-3.5 shrink-0" />
+                <span>{csvError}</span>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCsvPanelOpen(false);
+                  setCsvError('');
+                }}
+                className="h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-medium transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={!csvText.trim()}
+                onClick={() => applyCsvText(csvText)}
+                className="h-9 px-4 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors"
+              >
+                Aplicar CSV a la Nómina
+              </button>
+            </div>
+          </div>
+        )}
 
         {scanState.status !== 'idle' && (
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center gap-3">

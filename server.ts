@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 
 dotenv.config();
 
@@ -12,6 +12,7 @@ const __dirname = path.dirname(__filename);
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/jpeg',
+  'image/jpg',
   'image/png',
   'image/webp',
   'image/heic',
@@ -62,11 +63,12 @@ async function startServer() {
         return;
       }
 
-      const mimeType = body.mimeType.trim().toLowerCase();
-      if (!ALLOWED_IMAGE_MIME_TYPES.has(mimeType)) {
+      const rawMime = body.mimeType.trim().toLowerCase();
+      if (!ALLOWED_IMAGE_MIME_TYPES.has(rawMime)) {
         res.status(400).json({ error: 'Formato de imagen no compatible. Usa JPEG, PNG, WEBP o HEIC.' });
         return;
       }
+      const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
 
       const cleanBase64 = body.imageBase64.replace(/^data:[^;]+;base64,/, '').trim();
       if (!cleanBase64 || cleanBase64.length > 9_500_000) {
@@ -76,50 +78,60 @@ async function startServer() {
 
       const ai = getGeminiClient();
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType,
-                data: cleanBase64,
-              },
-            },
-            {
-              text: 'Analiza esta imagen de una planilla o lista de jugadores de fútbol. Extrae los datos del equipo visible en la imagen: nombreEquipo, dt, at, pf, formacion ("4-4-2", "4-3-3", "4-2-3-1", "3-5-2", "5-3-2", "4-1-4-1"), titulares (hasta 11 con num y nombre) y suplentes (hasta 5 con num y nombre). Si algún campo está vacío o no es legible, déjalo como "".',
-            },
-          ],
-        },
-        config: {
-          systemInstruction:
-            'Eres un asistente experto en lectura OCR de planillas deportivas oficiales de fútbol. Devuelve únicamente datos reales visibles en la imagen sin inventar nombres.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: [
+          {
+            type: 'image',
+            mime_type: mimeType,
+            data: cleanBase64,
+          },
+          {
+            type: 'text',
+            text: [
+              'Analiza esta imagen de "PLANILLA DE PARTIDO" de fútbol amateur (impresa o manuscrita) y extrae con precisión todos los datos visibles del equipo:',
+              '1. nombreEquipo: nombre del club o equipo si aparece visible.',
+              '2. dt: nombre del "Director técnico".',
+              '3. at: nombre del "Asistente técnico".',
+              '4. pf: nombre del "Preparador físico".',
+              '5. formacion: si está indicada usa una de ("4-4-2", "4-3-3", "4-2-3-1", "3-5-2", "5-3-2", "4-1-4-1"), si no, "".',
+              '6. titulares: jugadores de la tabla principal superior (hasta 11), con num (columna "No. Cam" / número de camiseta) y nombre (columna "Nombre del jugador").',
+              '7. suplentes: jugadores de la sección inferior "Sustitutos" (hasta 5), con num (columna "No. Cam") y nombre (columna "Nombre del jugador").',
+              'Corrige ortografía básica de legibilidad manteniendo los nombres propios, mayúsculas y minúsculas reales sin omitir ningún jugador visible. Si algún campo está vacío o ilegible, déjalo como "".',
+            ].join('\n'),
+          },
+        ],
+        system_instruction:
+          'Eres un experto en extracción de datos de documentos manuscritos y digitalización deportiva de planillas de partido de fútbol amateur. Devuelve únicamente JSON válido con datos reales visibles en la imagen sin inventar nombres.',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
             properties: {
-              nombreEquipo: { type: Type.STRING },
-              dt: { type: Type.STRING },
-              at: { type: Type.STRING },
-              pf: { type: Type.STRING },
-              formacion: { type: Type.STRING },
+              nombreEquipo: { type: 'string' },
+              dt: { type: 'string' },
+              at: { type: 'string' },
+              pf: { type: 'string' },
+              formacion: { type: 'string' },
               titulares: {
-                type: Type.ARRAY,
+                type: 'array',
                 items: {
-                  type: Type.OBJECT,
+                  type: 'object',
                   properties: {
-                    num: { type: Type.STRING },
-                    nombre: { type: Type.STRING },
+                    num: { type: 'string' },
+                    nombre: { type: 'string' },
                   },
                 },
               },
               suplentes: {
-                type: Type.ARRAY,
+                type: 'array',
                 items: {
-                  type: Type.OBJECT,
+                  type: 'object',
                   properties: {
-                    num: { type: Type.STRING },
-                    nombre: { type: Type.STRING },
+                    num: { type: 'string' },
+                    nombre: { type: 'string' },
                   },
                 },
               },
@@ -128,7 +140,11 @@ async function startServer() {
         },
       });
 
-      const rawText = (response.text ?? '').trim();
+      const rawText = (interaction.output_text ?? '')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
       if (!rawText) {
         res.status(502).json({ error: 'El modelo de Gemini no devolvió datos legibles para esta imagen.' });
         return;
@@ -175,8 +191,28 @@ async function startServer() {
         return;
       }
       console.error('Error en /api/scan-roster:', error);
-      const message = error instanceof Error ? error.message : 'Error interno al procesar la imagen con Gemini.';
-      res.status(500).json({ error: message });
+      const rawMsg = error instanceof Error ? error.message : 'Error interno al procesar la imagen con Gemini.';
+      const lower = rawMsg.toLowerCase();
+      if (lower.includes('free tier is not available') || lower.includes('permission_denied') || lower.includes('403')) {
+        res.status(403).json({
+          error:
+            'Tu clave de Gemini requiere facturación activa para procesar imágenes en este proyecto (revisa Settings > Secrets o Facturación en AI Studio). Mientras tanto puedes usar "Importar CSV".',
+        });
+        return;
+      }
+      if (lower.includes('api_key_invalid') || lower.includes('api key not valid')) {
+        res.status(400).json({
+          error: 'La clave GEMINI_API_KEY no es válida. Verifica la clave configurada en Settings > Secrets.',
+        });
+        return;
+      }
+      if (lower.includes('resource_exhausted') || lower.includes('429')) {
+        res.status(429).json({
+          error: 'Se alcanzó el límite de consultas de Gemini. Intenta de nuevo en unos momentos o usa "Importar CSV".',
+        });
+        return;
+      }
+      res.status(500).json({ error: rawMsg });
     }
   });
 

@@ -146,6 +146,7 @@ export default function App() {
 
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [cloudSyncActive, setCloudSyncActive] = useState(false);
   const [profileReady, setProfileReady] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(
@@ -177,12 +178,14 @@ export default function App() {
   const matchesRef = useRef(matchesMap);
   const pendingRef = useRef(pendingSyncIds);
   const userRef = useRef(user);
+  const cloudSyncActiveRef = useRef(cloudSyncActive);
   const profileReadyRef = useRef(profileReady);
   const isOnlineRef = useRef(isOnline);
 
   matchesRef.current = matchesMap;
   pendingRef.current = pendingSyncIds;
   userRef.current = user;
+  cloudSyncActiveRef.current = cloudSyncActive;
   profileReadyRef.current = profileReady;
   isOnlineRef.current = isOnline;
 
@@ -240,10 +243,12 @@ export default function App() {
       void verifyConnectivity();
     }
     const onOnline = async () => {
-      await enableFirestoreNetwork();
       setIsOnline(true);
       isOnlineRef.current = true;
-      showToast('Conexión restaurada. Sincronizando cambios...', 'success');
+      if (cloudSyncActiveRef.current) {
+        await enableFirestoreNetwork();
+        showToast('Conexión restaurada. Sincronizando cambios...', 'success');
+      }
     };
     const onOffline = () => {
       setIsOnline(false);
@@ -262,6 +267,7 @@ export default function App() {
   const processSyncQueue = useCallback(async () => {
     const currentUser = userRef.current;
     if (
+      !cloudSyncActiveRef.current ||
       !isOnlineRef.current ||
       !currentUser ||
       !profileReadyRef.current ||
@@ -478,7 +484,7 @@ export default function App() {
     }
   }, [showToast]);
 
-  // Auth listener & User profile initialization
+  // Auth listener (keeps app in local-only mode until user explicitly activates cloud sync)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setProfileReady(false);
@@ -487,9 +493,11 @@ export default function App() {
       userRef.current = nextUser;
       setAuthReady(true);
 
-      if (nextUser) {
+      if (nextUser && cloudSyncActiveRef.current) {
         await ensureUserProfile(nextUser);
-      } else {
+      } else if (!nextUser) {
+        setCloudSyncActive(false);
+        cloudSyncActiveRef.current = false;
         setMediaItems([]);
       }
     });
@@ -497,23 +505,23 @@ export default function App() {
     return () => unsub();
   }, [ensureUserProfile]);
 
-  // Retry user profile initialization when online
+  // Retry user profile initialization when online and cloud sync is enabled
   useEffect(() => {
-    if (isOnline && user && !profileReady) {
+    if (cloudSyncActive && isOnline && user && !profileReady) {
       void ensureUserProfile(user);
     }
-  }, [isOnline, user, profileReady, ensureUserProfile]);
+  }, [cloudSyncActive, isOnline, user, profileReady, ensureUserProfile]);
 
   // Trigger sync when profile is ready and online
   useEffect(() => {
-    if (isOnline && user && profileReady && pendingSyncIds.size > 0) {
+    if (cloudSyncActive && isOnline && user && profileReady && pendingSyncIds.size > 0) {
       void processSyncQueue();
     }
-  }, [isOnline, user, profileReady, pendingSyncIds.size, processSyncQueue]);
+  }, [cloudSyncActive, isOnline, user, profileReady, pendingSyncIds.size, processSyncQueue]);
 
   // Firestore real-time matches listener
   useEffect(() => {
-    if (!authReady || !user || !profileReady) return;
+    if (!cloudSyncActive || !authReady || !user || !profileReady) return;
 
     const matchesPath = `users/${user.uid}/matches`;
     const q = query(collection(db, 'users', user.uid, 'matches'), where('ownerId', '==', user.uid));
@@ -567,7 +575,7 @@ export default function App() {
 
   // Firestore real-time media listener for active match
   useEffect(() => {
-    if (!authReady || !user || !profileReady || !activeMatchId) {
+    if (!cloudSyncActive || !authReady || !user || !profileReady || !activeMatchId) {
       setMediaItems([]);
       return;
     }
@@ -690,13 +698,20 @@ export default function App() {
     if (isSigningIn) return;
     setIsSigningIn(true);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      setCloudSyncActive(true);
+      cloudSyncActiveRef.current = true;
+      setUser(cred.user);
+      userRef.current = cred.user;
       if (!isOnlineRef.current) {
         await enableFirestoreNetwork();
       }
       setIsOnline(true);
       isOnlineRef.current = true;
-      showToast('Sesión iniciada. Sincronización en tiempo real activa.', 'success');
+      await ensureUserProfile(cred.user);
+      if (profileReadyRef.current) {
+        showToast('Sesión iniciada. Sincronización en tiempo real activa.', 'success');
+      }
     } catch (err) {
       console.error('Google Sign-In error:', err);
       const code =
@@ -723,8 +738,13 @@ export default function App() {
 
   const handleSignOut = async () => {
     try {
+      setCloudSyncActive(false);
+      cloudSyncActiveRef.current = false;
+      setProfileReady(false);
+      profileReadyRef.current = false;
+      setMediaItems([]);
       await signOut(auth);
-      showToast('Sesión cerrada. Modo local activo.', 'warning');
+      showToast('Sesión cerrada. Modo solo local activo.', 'warning');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Error al cerrar sesión.';
       showToast(msg, 'error');
@@ -764,7 +784,7 @@ export default function App() {
           return next;
         });
 
-        if (user) {
+        if (cloudSyncActiveRef.current && user) {
           const matchPath = `users/${user.uid}/matches/${id}`;
           try {
             await deleteDoc(doc(db, 'users', user.uid, 'matches', id));
@@ -828,7 +848,7 @@ export default function App() {
     mimeType: string,
     dataUrl: string
   ) => {
-    if (!user || !currentMatch) return;
+    if (!cloudSyncActiveRef.current || !user || !currentMatch) return;
 
     // Ensure parent match document exists before writing media subcollection (Master Gate)
     if (!currentMatch.hasRemoteRecord) {
@@ -859,7 +879,7 @@ export default function App() {
   };
 
   const handleDeleteMedia = async (mediaId: string) => {
-    if (!user || !currentMatch) return;
+    if (!cloudSyncActiveRef.current || !user || !currentMatch) return;
     const mediaDocPath = `users/${user.uid}/matches/${currentMatch.id}/media/${mediaId}`;
     try {
       await deleteDoc(doc(db, 'users', user.uid, 'matches', currentMatch.id, 'media', mediaId));
@@ -1064,7 +1084,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                if (!user) {
+                if (!cloudSyncActive || !user) {
                   void handleGoogleSignIn();
                   return;
                 }
@@ -1083,15 +1103,15 @@ export default function App() {
               }}
               className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
             >
-              {!isOnline ? (
-                <>
-                  <WifiOff className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="text-amber-300 hidden sm:inline">Sin conexión</span>
-                </>
-              ) : !user ? (
+              {!cloudSyncActive || !user ? (
                 <>
                   <CloudOff className="w-3.5 h-3.5 text-slate-400" />
                   <span className="text-slate-300 hidden sm:inline">Solo local</span>
+                </>
+              ) : !isOnline ? (
+                <>
+                  <WifiOff className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="text-amber-300 hidden sm:inline">Sin conexión</span>
                 </>
               ) : isSyncing || pendingSyncIds.size > 0 || !profileReady ? (
                 <>
@@ -1106,7 +1126,7 @@ export default function App() {
               )}
             </button>
 
-            {authReady && !user ? (
+            {!cloudSyncActive || !user ? (
               <button
                 type="button"
                 disabled={isSigningIn}

@@ -1,19 +1,10 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, enableNetwork, getDocFromServer, getFirestore } from 'firebase/firestore';
-
-const firebaseConfig = {
-  apiKey: 'AIzaSyCOAVYhOw3W1HuBupwYX8LzrlxMrSqkR-8',
-  authDomain: 'datapro-c4d0d.firebaseapp.com',
-  projectId: 'datapro-c4d0d',
-  storageBucket: 'datapro-c4d0d.firebasestorage.app',
-  messagingSenderId: '136847300539',
-  appId: '1:136847300539:web:c9169f33cc93712ba8d69e',
-  measurementId: 'G-8KKRWMP7CC',
-};
+import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

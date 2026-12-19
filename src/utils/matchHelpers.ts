@@ -429,3 +429,189 @@ export function compressThumbnailDataUrl(sourceDataUrl: string, maxWidth = 480):
     img.src = sourceDataUrl;
   });
 }
+
+export const ROSTER_CSV_EXTRACTION_PROMPT = `Actúa como un experto en extracción de datos de documentos manuscritos y digitalización deportiva. Tu tarea es analizar una imagen de "PLANILLA DE PARTIDO" de fútbol amateur y convertir toda la información de los jugadores a un formato CSV estricto.
+
+### ESTRUCTURA DE SALIDA REQUERIDA (CSV)
+El archivo CSV debe tener exactamente las siguientes columnas en este orden:
+Numero,Nombre,Rol,Tecnico,Asistente,Preparador
+
+### REGLAS DE EXTRACCIÓN Y MAPEO
+1. Numero: Extraer de la columna "No. Cam" (número de camiseta).
+2. Nombre: Extraer de la columna "Nombre del jugador". Corregir ortografía básica manteniendo los nombres propios.
+3. Rol:
+   - Si el jugador está en la tabla principal superior, escribir exactamente "Titular".
+   - Si el jugador está en la sección inferior "Sustitutos", escribir exactamente "Sustituto".
+4. Tecnico: Extraer el nombre del "Director técnico". Repetir este valor en todas las filas de jugadores.
+5. Asistente: Extraer el nombre del "Asistente técnico". Repetir este valor en todas las filas de jugadores.
+6. Preparador: Extraer el nombre del "Preparador físico". Repetir este valor en todas las filas de jugadores.
+
+### REGLAS DE FORMATO
+- Devuelve ÚNICAMENTE el bloque de código CSV, sin explicaciones adicionales antes ni después.
+- Incluye la fila de encabezados.
+- Usa comas (,) como separador.
+- Si un campo está vacío, deja dos comas consecutivas (,,).
+- No uses punto y coma (;).
+- Asegúrate de incluir a todos los jugadores (titulares y suplentes) sin omitir ninguno.
+- Si un nombre contiene una coma, enciérralo entre comillas dobles.
+- Mantén las mayúsculas y minúsculas tal como se leen en la planilla (con corrección mínima de legibilidad).`;
+
+function normalizeHeaderCell(val: string): string {
+  return val
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function splitCsvLine(line: string, delimiter: string): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current.trim());
+  return result;
+}
+
+export interface ParsedRosterCsvResult {
+  titulares: Array<{ num: string; nombre: string }>;
+  suplentes: Array<{ num: string; nombre: string }>;
+  dt: string;
+  at: string;
+  pf: string;
+}
+
+export function parseRosterCsv(rawInput: string): ParsedRosterCsvResult {
+  const cleaned = rawInput
+    .replace(/^\uFEFF/, '')
+    .replace(/^```(?:csv|txt)?\s*/gim, '')
+    .replace(/^```\s*$/gim, '')
+    .trim();
+
+  const rawLines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  if (rawLines.length === 0) {
+    throw new Error('El contenido CSV está vacío.');
+  }
+
+  const firstLine = rawLines[0];
+  const delimiter = firstLine.includes(',')
+    ? ','
+    : firstLine.includes(';')
+      ? ';'
+      : firstLine.includes('\t')
+        ? '\t'
+        : ',';
+
+  const rows = rawLines.map((line) => splitCsvLine(line, delimiter));
+  const headerNorm = rows[0].map(normalizeHeaderCell);
+
+  let colNum = -1;
+  let colNombre = -1;
+  let colRol = -1;
+  let colDt = -1;
+  let colAt = -1;
+  let colPf = -1;
+
+  headerNorm.forEach((cell, idx) => {
+    if (!cell) return;
+    if (colNum === -1 && (cell === 'numero' || cell === 'num' || cell === 'no' || cell === 'nocam' || cell === 'dorsal' || cell === 'camiseta')) {
+      colNum = idx;
+    } else if (colNombre === -1 && (cell === 'nombre' || cell === 'jugador' || cell === 'nombredeljugador' || cell === 'nombrejugador')) {
+      colNombre = idx;
+    } else if (colRol === -1 && (cell === 'rol' || cell === 'tipo' || cell === 'seccion' || cell === 'estado' || cell === 'titularsustituto')) {
+      colRol = idx;
+    } else if (colDt === -1 && (cell === 'tecnico' || cell === 'dt' || cell === 'directortecnico')) {
+      colDt = idx;
+    } else if (colAt === -1 && (cell === 'asistente' || cell === 'at' || cell === 'asistentetecnico')) {
+      colAt = idx;
+    } else if (colPf === -1 && (cell === 'preparador' || cell === 'pf' || cell === 'preparadorfisico')) {
+      colPf = idx;
+    }
+  });
+
+  const hasHeader = colNum !== -1 || colNombre !== -1;
+  if (hasHeader) {
+    if (colNum === -1) colNum = 0;
+    if (colNombre === -1) colNombre = colNum === 0 ? 1 : 0;
+  } else {
+    colNum = 0;
+    colNombre = 1;
+  }
+
+  const dataRows = hasHeader ? rows.slice(1) : rows;
+  const titulares: Array<{ num: string; nombre: string }> = [];
+  const suplentes: Array<{ num: string; nombre: string }> = [];
+  let dt = '';
+  let at = '';
+  let pf = '';
+
+  for (const row of dataRows) {
+    const num = String(row[colNum] ?? '').trim().slice(0, 10);
+    const nombre = String(row[colNombre] ?? '').trim().slice(0, 100);
+
+    // Detect role either from mapped colRol or by scanning extra trailing columns
+    let roleRaw = colRol !== -1 ? String(row[colRol] ?? '') : '';
+    if (!roleRaw) {
+      for (let idx = 0; idx < row.length; idx++) {
+        if (idx === colNum || idx === colNombre || idx === colDt || idx === colAt || idx === colPf) continue;
+        const norm = normalizeHeaderCell(row[idx] ?? '');
+        if (norm === 'titular' || norm === 'sustituto' || norm === 'suplente') {
+          roleRaw = norm;
+          break;
+        }
+      }
+    }
+    const roleNorm = normalizeHeaderCell(roleRaw);
+
+    if (colDt !== -1 && !dt && row[colDt]?.trim()) dt = row[colDt].trim().slice(0, 120);
+    if (colAt !== -1 && !at && row[colAt]?.trim()) at = row[colAt].trim().slice(0, 120);
+    if (colPf !== -1 && !pf && row[colPf]?.trim()) pf = row[colPf].trim().slice(0, 120);
+
+    // Fallback when no header was provided and extra columns exist after role
+    if (!hasHeader && row.length >= 6) {
+      if (!dt && row[3]?.trim()) dt = row[3].trim().slice(0, 120);
+      if (!at && row[4]?.trim()) at = row[4].trim().slice(0, 120);
+      if (!pf && row[5]?.trim()) pf = row[5].trim().slice(0, 120);
+    }
+
+    if (!num && !nombre) continue;
+
+    if (roleNorm === 'sustituto' || roleNorm === 'suplente') {
+      if (suplentes.length < 5) suplentes.push({ num, nombre });
+    } else if (roleNorm === 'titular') {
+      if (titulares.length < 11) titulares.push({ num, nombre });
+    } else if (titulares.length < 11) {
+      titulares.push({ num, nombre });
+    } else if (suplentes.length < 5) {
+      suplentes.push({ num, nombre });
+    }
+  }
+
+  if (titulares.length === 0 && suplentes.length === 0) {
+    throw new Error('No se encontraron filas de jugadores válidas en el CSV.');
+  }
+
+  return { titulares, suplentes, dt, at, pf };
+}
+
