@@ -7,7 +7,6 @@ import {
   ArrowUp,
   Clock,
   Plus,
-  Trophy,
   X,
 } from 'lucide-react';
 import type {
@@ -29,20 +28,8 @@ import {
   SUB_WINDOWS,
 } from '../utils/matchHelpers';
 
-export interface PlayerSelectionRef {
-  group: 'titulares' | 'suplentes';
-  index: number;
-}
-
 interface EventsTabProps {
   match: MatchSheet;
-  onAddGoal: (
-    team: TeamSide,
-    minuto: string,
-    playerRef: PlayerSelectionRef,
-    jugadorLabel: string
-  ) => void;
-  onRemoveGoal: (id: string) => void;
   onAddSub: (
     team: TeamSide,
     minuto: string,
@@ -72,8 +59,6 @@ const OUTCOME_OPTIONS: Array<{ value: ArrivalOutcome; label: string }> = [
 
 export const EventsTab: React.FC<EventsTabProps> = ({
   match,
-  onAddGoal,
-  onRemoveGoal,
   onAddSub,
   onRemoveSub,
   onAddArrival,
@@ -94,10 +79,6 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   const [arrOutcome, setArrOutcome] = useState<ArrivalOutcome>('exito');
   const [arrMinute, setArrMinute] = useState<string>('');
 
-  const [goalTeam, setGoalTeam] = useState<TeamSide>('local');
-  const [goalMinute, setGoalMinute] = useState('');
-  const [goalPlayerValue, setGoalPlayerValue] = useState('');
-
   const [subTeam, setSubTeam] = useState<TeamSide>('local');
   const [subMinute, setSubMinute] = useState('');
   const [subWindow, setSubWindow] = useState<SubWindow>('V1');
@@ -114,7 +95,6 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   const visitArrivalsCount =
     (match.stats.llegadas.visit1T || 0) + (match.stats.llegadas.visit2T || 0);
 
-  const goalRoster = match[goalTeam];
   const subRoster = match[subTeam];
 
   const localSubCount = match.cambiosEventos.filter((s) => s.team === 'local').length;
@@ -160,28 +140,6 @@ export const EventsTab: React.FC<EventsTabProps> = ({
     setArrMinute('');
   };
 
-  const handleGoalSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!goalPlayerValue) {
-      onNotify('Selecciona el jugador que anotó el gol.', 'warning');
-      return;
-    }
-    const [groupRaw, idxRaw] = goalPlayerValue.split(':');
-    const group = groupRaw === 'suplentes' ? 'suplentes' : 'titulares';
-    const index = Number(idxRaw);
-    const player = goalRoster[group][index];
-    if (!player) {
-      onNotify('Selecciona un jugador válido de la nómina.', 'warning');
-      return;
-    }
-
-    const min = goalMinute.trim() || clockInfo.eventMinuteStr;
-    const label = formatPlayerLabel(player);
-    onAddGoal(goalTeam, min, { group, index }, label);
-    setGoalMinute('');
-    setGoalPlayerValue('');
-  };
-
   const handleSubSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (blockedWithoutExtra) {
@@ -220,15 +178,18 @@ export const EventsTab: React.FC<EventsTabProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+    <div className="space-y-4">
       {/* Llegadas y Acciones por Equipo */}
-      <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-indigo-300 flex items-center gap-2">
               <Activity className="w-4 h-4 text-indigo-400" />
               Llegadas y Acciones por Equipo
             </h2>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Registra goles (<strong className="text-emerald-300">Ataque</strong>), tarjetas (<strong className="text-amber-300">Disciplina</strong>) y demás acciones; todo se sincroniza con <strong className="text-slate-200">Stats</strong> y <strong className="text-slate-200">Local / Visitante</strong>.
+            </p>
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 mt-1">
               <span className="inline-flex items-center gap-1.5">
                 <span
@@ -510,122 +471,6 @@ export const EventsTab: React.FC<EventsTabProps> = ({
                 </div>
               );
             })
-          )}
-        </div>
-      </div>
-
-      {/* Registro de Goles */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-emerald-400 flex items-center gap-2">
-            <Trophy className="w-4 h-4" />
-            Goles · Minuto y Jugador
-          </h2>
-          <button
-            type="button"
-            onClick={() => setGoalMinute(clockInfo.eventMinuteStr)}
-            className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <Clock className="w-3.5 h-3.5" />
-            Usar reloj ({clockInfo.eventMinuteStr})
-          </button>
-        </div>
-
-        <form
-          onSubmit={handleGoalSubmit}
-          className="grid grid-cols-12 gap-2 bg-slate-950/70 p-3 rounded-xl border border-slate-800"
-        >
-          <select
-            aria-label="Equipo que anotó"
-            value={goalTeam}
-            onChange={(e) => {
-              setGoalTeam(e.target.value as TeamSide);
-              setGoalPlayerValue('');
-            }}
-            className="col-span-4 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs font-semibold text-white"
-          >
-            <option value="local">Local</option>
-            <option value="visitante">Visitante</option>
-          </select>
-          <input
-            type="text"
-            aria-label="Minuto del gol"
-            value={goalMinute}
-            onChange={(e) => setGoalMinute(e.target.value)}
-            placeholder="Min'"
-            className="col-span-3 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs font-mono text-white text-center"
-          />
-          <select
-            aria-label="Jugador goleador"
-            value={goalPlayerValue}
-            onChange={(e) => setGoalPlayerValue(e.target.value)}
-            className="col-span-5 h-10 bg-slate-900 border border-slate-700 rounded-xl px-2.5 text-xs text-white"
-          >
-            <option value="">Selecciona jugador...</option>
-            <optgroup label={`Titulares · ${goalRoster.nombre || 'Equipo'}`}>
-              {goalRoster.titulares.map((p, idx) => (
-                <option key={`gt-${idx}`} value={`titulares:${idx}`}>
-                  {formatOptionText(p, 'Titular')}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label={`Suplentes · ${goalRoster.nombre || 'Equipo'}`}>
-              {goalRoster.suplentes.map((p, idx) => (
-                <option key={`gs-${idx}`} value={`suplentes:${idx}`}>
-                  {formatOptionText(p, 'Suplente')}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-          <button
-            type="submit"
-            className="col-span-12 min-h-[42px] mt-1 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs flex items-center justify-center gap-2 transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            Registrar Gol en Planilla
-          </button>
-        </form>
-
-        <div className="space-y-2">
-          {match.golesEventos.length === 0 ? (
-            <p className="text-xs text-slate-500 text-center py-4">
-              Sin goles registrados en el detalle.
-            </p>
-          ) : (
-            match.golesEventos.map((g) => (
-              <div
-                key={g.id}
-                className="flex items-center justify-between bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2.5 text-xs"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`font-semibold shrink-0 ${
-                      g.team === 'local' ? 'text-sky-400' : 'text-amber-400'
-                    }`}
-                  >
-                    {g.team === 'local' ? 'Local' : 'Visitante'}
-                  </span>
-                  <span className="text-slate-500" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="font-mono font-bold text-emerald-400 shrink-0">
-                    {g.minuto}
-                  </span>
-                  <span className="text-slate-500" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="font-medium text-white truncate">{g.jugador}</span>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Eliminar gol"
-                  onClick={() => onRemoveGoal(g.id)}
-                  className="w-8 h-8 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-900 flex items-center justify-center shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            ))
           )}
         </div>
       </div>

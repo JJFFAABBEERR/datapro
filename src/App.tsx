@@ -1800,6 +1800,7 @@ export default function App() {
             team={currentMatch.local}
             mediaItems={mediaItems}
             teamSubs={currentMatch.cambiosEventos.filter((s) => s.team === 'local')}
+            teamArrivals={currentMatch.llegadasEventos.filter((ev) => ev.team === 'local')}
             onChangeTeam={(local: TeamSheet) => updateCurrentMatch((m) => ({ ...m, local }))}
             onSaveMediaThumbnail={handleSaveMediaThumbnail}
             onDeleteMedia={handleDeleteMedia}
@@ -1815,6 +1816,7 @@ export default function App() {
             team={currentMatch.visitante}
             mediaItems={mediaItems}
             teamSubs={currentMatch.cambiosEventos.filter((s) => s.team === 'visitante')}
+            teamArrivals={currentMatch.llegadasEventos.filter((ev) => ev.team === 'visitante')}
             onChangeTeam={(visitante: TeamSheet) => updateCurrentMatch((m) => ({ ...m, visitante }))}
             onSaveMediaThumbnail={handleSaveMediaThumbnail}
             onDeleteMedia={handleDeleteMedia}
@@ -1856,102 +1858,6 @@ export default function App() {
         {currentMatch && activeTab === 'incidencias' && (
           <EventsTab
             match={currentMatch}
-            onAddGoal={(team, minuto, playerRef, jugador) => {
-              updateCurrentMatch((m) => {
-                const targetTeam = m[team];
-                const nextGroup = targetTeam[playerRef.group].map((p, idx) =>
-                  idx === playerRef.index ? { ...p, gol: Math.min(20, (p.gol || 0) + 1) } : p
-                );
-                const periodField = inferStatPeriodField(team, minuto, m.reloj.periodo);
-                return {
-                  ...m,
-                  manualScoreLocal:
-                    !m.autoCalcGoals && team === 'local'
-                      ? m.manualScoreLocal + 1
-                      : m.manualScoreLocal,
-                  manualScoreVisit:
-                    !m.autoCalcGoals && team === 'visitante'
-                      ? m.manualScoreVisit + 1
-                      : m.manualScoreVisit,
-                  [team]: {
-                    ...targetTeam,
-                    [playerRef.group]: nextGroup,
-                  },
-                  stats: {
-                    ...m.stats,
-                    goles: {
-                      ...m.stats.goles,
-                      [periodField]: (m.stats.goles[periodField] || 0) + 1,
-                    },
-                  },
-                  golesEventos: [
-                    ...m.golesEventos,
-                    { id: `g_${Date.now()}`, team, minuto, jugador },
-                  ],
-                };
-              });
-              showToast('Gol registrado y marcador actualizado.', 'success');
-            }}
-            onRemoveGoal={(id) =>
-              updateCurrentMatch((m) => {
-                const removed = m.golesEventos.find((g) => g.id === id);
-                if (!removed) return m;
-
-                const side = removed.team;
-                const primaryField = inferStatPeriodField(side, removed.minuto, m.reloj.periodo);
-                const fallbackField =
-                  side === 'local'
-                    ? primaryField === 'local1T'
-                      ? 'local2T'
-                      : 'local1T'
-                    : primaryField === 'visit1T'
-                      ? 'visit2T'
-                      : 'visit1T';
-
-                const nextGolesStat = { ...m.stats.goles };
-                if (nextGolesStat[primaryField] > 0) {
-                  nextGolesStat[primaryField] -= 1;
-                } else if (nextGolesStat[fallbackField] > 0) {
-                  nextGolesStat[fallbackField] -= 1;
-                }
-
-                const targetTeam = m[side];
-                let decremented = false;
-                const decList = (list: TeamSheet['titulares']) =>
-                  list.map((p) => {
-                    if (!decremented && p.gol > 0 && formatPlayerLabel(p) === removed.jugador) {
-                      decremented = true;
-                      return { ...p, gol: p.gol - 1 };
-                    }
-                    return p;
-                  });
-
-                const nextTitulares = decList(targetTeam.titulares);
-                const nextSuplentes = decList(targetTeam.suplentes);
-
-                return {
-                  ...m,
-                  manualScoreLocal:
-                    !m.autoCalcGoals && side === 'local'
-                      ? Math.max(0, m.manualScoreLocal - 1)
-                      : m.manualScoreLocal,
-                  manualScoreVisit:
-                    !m.autoCalcGoals && side === 'visitante'
-                      ? Math.max(0, m.manualScoreVisit - 1)
-                      : m.manualScoreVisit,
-                  [side]: {
-                    ...targetTeam,
-                    titulares: nextTitulares,
-                    suplentes: nextSuplentes,
-                  },
-                  stats: {
-                    ...m.stats,
-                    goles: nextGolesStat,
-                  },
-                  golesEventos: m.golesEventos.filter((g) => g.id !== id),
-                };
-              })
-            }
             onAddSub={(team, minuto, ventana, outIndex, inIndex, sale, entra) => {
               const currentTeamSubCount =
                 currentMatch?.cambiosEventos.filter((s) => s.team === team).length ?? 0;
@@ -2066,8 +1972,10 @@ export default function App() {
             }
             onAddArrival={(arrival) => {
               updateCurrentMatch((m) => {
+                const eventId = `ll_${Date.now()}`;
+                const side = arrival.team;
                 const periodField = inferStatPeriodField(
-                  arrival.team,
+                  side,
                   arrival.minuto,
                   m.reloj.periodo
                 );
@@ -2081,7 +1989,7 @@ export default function App() {
                     [periodField]: (nextStats[key][periodField] || 0) + 1,
                   };
                   if (key === 'goles' && !m.autoCalcGoals) {
-                    if (arrival.team === 'local') {
+                    if (side === 'local') {
                       nextManualLocal += 1;
                     } else {
                       nextManualVisit += 1;
@@ -2089,18 +1997,71 @@ export default function App() {
                   }
                 }
 
+                const targetTeam = m[side];
+                let nextTeam = targetTeam;
+                if (
+                  arrival.jugador &&
+                  (arrival.accion === 'Gol' ||
+                    arrival.accion === 'Tarjeta Amarilla' ||
+                    arrival.accion === 'Tarjeta Roja')
+                ) {
+                  let updatedPlayer = false;
+                  const applyToPlayerList = (list: TeamSheet['titulares']) =>
+                    list.map((p) => {
+                      if (!updatedPlayer && formatPlayerLabel(p) === arrival.jugador) {
+                        updatedPlayer = true;
+                        if (arrival.accion === 'Gol') {
+                          return { ...p, gol: Math.min(20, (p.gol || 0) + 1) };
+                        }
+                        if (arrival.accion === 'Tarjeta Amarilla') {
+                          return { ...p, ta: true };
+                        }
+                        if (arrival.accion === 'Tarjeta Roja') {
+                          return { ...p, tr: true };
+                        }
+                      }
+                      return p;
+                    });
+                  nextTeam = {
+                    ...targetTeam,
+                    titulares: applyToPlayerList(targetTeam.titulares),
+                    suplentes: applyToPlayerList(targetTeam.suplentes),
+                  };
+                }
+
+                const nextGolesEventos =
+                  arrival.accion === 'Gol'
+                    ? [
+                        ...m.golesEventos,
+                        {
+                          id: eventId,
+                          team: side,
+                          minuto: arrival.minuto,
+                          jugador: arrival.jugador || 'Sin especificar',
+                        },
+                      ]
+                    : m.golesEventos;
+
                 return {
                   ...m,
                   manualScoreLocal: nextManualLocal,
                   manualScoreVisit: nextManualVisit,
+                  [side]: nextTeam,
                   stats: nextStats,
+                  golesEventos: nextGolesEventos,
                   llegadasEventos: [
                     ...m.llegadasEventos,
-                    { id: `ll_${Date.now()}`, ...arrival },
+                    { id: eventId, ...arrival },
                   ],
                 };
               });
-              showToast(`${arrival.accion} registrada en el partido.`, 'success');
+              const teamLabel =
+                currentMatch?.[arrival.team].nombre ||
+                (arrival.team === 'local' ? 'Local' : 'Visitante');
+              showToast(
+                `${arrival.accion} registrada en Stats y ${teamLabel}.`,
+                'success'
+              );
             }}
             onRemoveArrival={(id) =>
               updateCurrentMatch((m) => {
@@ -2108,6 +2069,7 @@ export default function App() {
                 if (!removed) return m;
 
                 const side = removed.team;
+                const remainingArrivals = m.llegadasEventos.filter((ev) => ev.id !== id);
                 const primaryField = inferStatPeriodField(side, removed.minuto, m.reloj.periodo);
                 const fallbackField =
                   side === 'local'
@@ -2140,12 +2102,78 @@ export default function App() {
                   }
                 }
 
+                let nextGolesEventos = m.golesEventos;
+                if (removed.accion === 'Gol') {
+                  const exactIdx = m.golesEventos.findIndex((g) => g.id === removed.id);
+                  if (exactIdx >= 0) {
+                    nextGolesEventos = m.golesEventos.filter((_, idx) => idx !== exactIdx);
+                  } else {
+                    const expectedPlayer = removed.jugador || 'Sin especificar';
+                    const fallbackIdx = m.golesEventos.findIndex(
+                      (g) =>
+                        g.team === side &&
+                        g.minuto === removed.minuto &&
+                        g.jugador === expectedPlayer
+                    );
+                    if (fallbackIdx >= 0) {
+                      nextGolesEventos = m.golesEventos.filter((_, idx) => idx !== fallbackIdx);
+                    }
+                  }
+                }
+
+                const targetTeam = m[side];
+                let nextTeam = targetTeam;
+                if (
+                  removed.jugador &&
+                  (removed.accion === 'Gol' ||
+                    removed.accion === 'Tarjeta Amarilla' ||
+                    removed.accion === 'Tarjeta Roja')
+                ) {
+                  let revertedPlayer = false;
+                  const hasRemainingAction = (accion: string) =>
+                    remainingArrivals.some(
+                      (ev) =>
+                        ev.team === side &&
+                        ev.jugador === removed.jugador &&
+                        ev.accion === accion
+                    );
+                  const revertPlayerList = (list: TeamSheet['titulares']) =>
+                    list.map((p) => {
+                      if (!revertedPlayer && formatPlayerLabel(p) === removed.jugador) {
+                        revertedPlayer = true;
+                        if (removed.accion === 'Gol' && p.gol > 0) {
+                          return { ...p, gol: p.gol - 1 };
+                        }
+                        if (
+                          removed.accion === 'Tarjeta Amarilla' &&
+                          !hasRemainingAction('Tarjeta Amarilla')
+                        ) {
+                          return { ...p, ta: false };
+                        }
+                        if (
+                          removed.accion === 'Tarjeta Roja' &&
+                          !hasRemainingAction('Tarjeta Roja')
+                        ) {
+                          return { ...p, tr: false };
+                        }
+                      }
+                      return p;
+                    });
+                  nextTeam = {
+                    ...targetTeam,
+                    titulares: revertPlayerList(targetTeam.titulares),
+                    suplentes: revertPlayerList(targetTeam.suplentes),
+                  };
+                }
+
                 return {
                   ...m,
                   manualScoreLocal: nextManualLocal,
                   manualScoreVisit: nextManualVisit,
+                  [side]: nextTeam,
                   stats: nextStats,
-                  llegadasEventos: m.llegadasEventos.filter((ev) => ev.id !== id),
+                  golesEventos: nextGolesEventos,
+                  llegadasEventos: remainingArrivals,
                 };
               })
             }

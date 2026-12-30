@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { BarChart3, Minus, Pause, Play, Plus } from 'lucide-react';
-import type { MatchSheet, PossessionOwner, StatKey } from '../types';
+import { Activity, BarChart3, Minus, Pause, Play, Plus } from 'lucide-react';
+import type { ArrivalCategory, MatchSheet, PossessionOwner, StatKey } from '../types';
 import {
+  ARRIVAL_ACTION_CATALOG,
   getContrastTextColor,
   getTeamUniformColor,
+  inferStatPeriodField,
   STAT_METRICS,
 } from '../utils/matchHelpers';
 
@@ -33,6 +35,46 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   const localText = getContrastTextColor(localColor);
   const visitColor = getTeamUniformColor(match.visitante, 'visitante');
   const visitText = getContrastTextColor(visitColor);
+
+  const actionSummaryMap = new Map<
+    string,
+    {
+      key: string;
+      categoria: ArrivalCategory;
+      accion: string;
+      dotColor: string;
+      local: number;
+      visitante: number;
+    }
+  >();
+
+  for (const ev of match.llegadasEventos) {
+    if (periodFilter !== 'all') {
+      const periodField = inferStatPeriodField(ev.team, ev.minuto, match.reloj.periodo);
+      const is1T = periodField === 'local1T' || periodField === 'visit1T';
+      if (periodFilter === '1T' && !is1T) continue;
+      if (periodFilter === '2T' && is1T) continue;
+    }
+    const mapKey = `${ev.categoria}::${ev.accion}`;
+    const existing = actionSummaryMap.get(mapKey);
+    if (existing) {
+      if (ev.team === 'local') existing.local += 1;
+      else existing.visitante += 1;
+    } else {
+      const meta = ARRIVAL_ACTION_CATALOG[ev.categoria]?.find(
+        (item) => item.label === ev.accion
+      );
+      actionSummaryMap.set(mapKey, {
+        key: mapKey,
+        categoria: ev.categoria,
+        accion: ev.accion,
+        dotColor: meta?.dotColor ?? '#818cf8',
+        local: ev.team === 'local' ? 1 : 0,
+        visitante: ev.team === 'visitante' ? 1 : 0,
+      });
+    }
+  }
+  const actionSummary = Array.from(actionSummaryMap.values());
 
   return (
     <div className="space-y-4">
@@ -355,6 +397,46 @@ export const StatsTab: React.FC<StatsTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Acciones registradas en Eventos */}
+      {actionSummary.length > 0 && (
+        <div className="bg-slate-900 border border-indigo-500/35 rounded-2xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+            <h3 className="text-sm font-bold text-indigo-300 flex items-center gap-2">
+              <Activity className="w-4 h-4 text-indigo-400" />
+              Acciones Registradas en Eventos
+            </h3>
+            <span className="text-[11px] text-slate-400">
+              Filtro: <strong className="text-slate-200">{periodFilter === 'all' ? 'Todo' : periodFilter}</strong>
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {actionSummary.map((item) => (
+              <div
+                key={item.key}
+                className="flex items-center justify-between gap-2 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-xs"
+              >
+                <span className="font-mono font-bold text-sky-400 w-6 text-left tabular-nums">
+                  {item.local}
+                </span>
+                <div className="min-w-0 text-center flex-1">
+                  <div className="inline-flex items-center gap-1.5 font-semibold text-slate-100 max-w-full">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: item.dotColor }}
+                    />
+                    <span className="truncate">{item.accion}</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500">{item.categoria}</div>
+                </div>
+                <span className="font-mono font-bold text-amber-400 w-6 text-right tabular-nums">
+                  {item.visitante}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

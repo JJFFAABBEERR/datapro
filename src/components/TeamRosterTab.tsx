@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  Activity,
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
@@ -19,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  ArrivalEvent,
   MatchMediaItem,
   PlayerCategory,
   PlayerEntry,
@@ -28,6 +30,7 @@ import type {
   TeamSide,
 } from '../types';
 import {
+  ARRIVAL_ACTION_CATALOG,
   buildRosterCsv,
   buildRosterCsvFilename,
   compressImageFile,
@@ -49,6 +52,7 @@ interface TeamRosterTabProps {
   team: TeamSheet;
   mediaItems: MatchMediaItem[];
   teamSubs: SubEvent[];
+  teamArrivals?: ArrivalEvent[];
   onChangeTeam: (nextTeam: TeamSheet) => void;
   onSaveMediaThumbnail: (side: TeamSide, fileName: string, mimeType: string, dataUrl: string) => Promise<void>;
   onDeleteMedia: (mediaId: string) => Promise<void>;
@@ -60,6 +64,7 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
   team,
   mediaItems,
   teamSubs,
+  teamArrivals = [],
   onChangeTeam,
   onSaveMediaThumbnail,
   onDeleteMedia,
@@ -641,16 +646,19 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
   const renderPlayerRow = (group: 'titulares' | 'suplentes', idx: number, p: PlayerEntry) => {
     const linkedSub = findPlayerSub(group, p);
     const isSubbed = p.camb || Boolean(linkedSub);
+    const playerLabel = formatPlayerLabel(p);
+    const playerArrivals = teamArrivals.filter((ev) => ev.jugador && ev.jugador === playerLabel);
 
     return (
       <div
         key={`${group}-${idx}`}
-        className={`flex items-center gap-1.5 rounded-xl p-1.5 border transition-colors ${
+        className={`rounded-xl p-1.5 border transition-colors space-y-1.5 ${
           isSubbed
             ? 'bg-sky-950/25 border-sky-500/40'
             : 'bg-slate-950/80 border-slate-800'
         }`}
       >
+        <div className="flex items-center gap-1.5">
         <input
           type="text"
           value={p.num}
@@ -756,6 +764,31 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
       >
         <span className={`w-3 h-4 rounded-[2px] ${p.tr ? 'bg-white' : 'bg-rose-500/50'}`} />
       </button>
+        </div>
+        {playerArrivals.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 pl-1 pt-0.5 border-t border-slate-800/70">
+            {playerArrivals.map((ev) => {
+              const actionMeta = ARRIVAL_ACTION_CATALOG[ev.categoria]?.find(
+                (item) => item.label === ev.accion
+              );
+              return (
+                <span
+                  key={ev.id}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-900 border border-slate-700/80 text-[10px] text-slate-200"
+                >
+                  {actionMeta && (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: actionMeta.dotColor }}
+                    />
+                  )}
+                  <span className="font-mono text-indigo-300 font-bold">{ev.minuto}</span>
+                  <span>{ev.accion}</span>
+                </span>
+              );
+            })}
+          </div>
+        )}
     </div>
     );
   };
@@ -1846,6 +1879,63 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
                 </span>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Eventos registrados del equipo */}
+      {teamArrivals.length > 0 && (
+        <div className="bg-slate-900 border border-indigo-500/35 rounded-2xl p-4 space-y-2.5">
+          <h3 className="text-xs font-bold text-indigo-300 flex items-center gap-2">
+            <Activity className="w-4 h-4 text-indigo-400" />
+            Eventos Registrados del Equipo ({teamArrivals.length})
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {[...teamArrivals].reverse().map((ev) => {
+              const actionMeta = ARRIVAL_ACTION_CATALOG[ev.categoria]?.find(
+                (item) => item.label === ev.accion
+              );
+              return (
+                <div
+                  key={ev.id}
+                  className="flex flex-wrap items-center gap-2 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-xs"
+                >
+                  <span className="font-mono font-bold text-indigo-300 shrink-0">
+                    {ev.minuto}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-slate-300 shrink-0">
+                    {ev.categoria}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-100">
+                    {actionMeta && (
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: actionMeta.dotColor }}
+                      />
+                    )}
+                    {ev.accion}
+                  </span>
+                  {ev.jugador && (
+                    <span className="text-slate-300 truncate">· {ev.jugador}</span>
+                  )}
+                  <span
+                    className={`ml-auto px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                      ev.resultado === 'exito'
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : ev.resultado === 'fallo'
+                          ? 'bg-rose-500/20 text-rose-300'
+                          : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {ev.resultado === 'exito'
+                      ? 'Éxito'
+                      : ev.resultado === 'fallo'
+                        ? 'Fallo'
+                        : 'Neutral'}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
