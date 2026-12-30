@@ -1,4 +1,5 @@
-import express, { Request, Response } from 'express';
+import express from 'express';
+import type { Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -43,14 +44,23 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
+let geminiBillingRequiredUntil = 0;
+
+function isGeminiConfigured(): boolean {
+  return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY');
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
+    const configured = isGeminiConfigured();
+    const billingRequired = configured && Date.now() < geminiBillingRequiredUntil;
     res.json({
       ok: true,
-      geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
+      geminiConfigured: configured,
+      geminiBillingRequired: billingRequired,
     });
   });
 
@@ -76,6 +86,15 @@ async function startServer() {
         return;
       }
 
+      if (Date.now() < geminiBillingRequiredUntil) {
+        res.status(403).json({
+          code: 'BILLING_REQUIRED',
+          error:
+            'Tu clave de Gemini requiere facturación activa en este proyecto (Settings > Secrets o https://aistudio.google.com/billing). Se usará OCR local gratuito.',
+        });
+        return;
+      }
+
       const ai = getGeminiClient();
 
       const interaction = await ai.interactions.create({
@@ -89,15 +108,16 @@ async function startServer() {
           {
             type: 'text',
             text: [
-              'Analiza esta imagen de "PLANILLA DE PARTIDO" de fútbol amateur (impresa o manuscrita) y extrae con precisión todos los datos visibles del equipo:',
+              'Eres experto en extraer datos de documentos manuscritos de fútbol amateur. La imagen es una "PLANILLA DE PARTIDO".',
+              'Extrae con precisión todos los datos visibles del equipo:',
               '1. nombreEquipo: nombre del club o equipo si aparece visible.',
-              '2. dt: nombre del "Director técnico".',
-              '3. at: nombre del "Asistente técnico".',
-              '4. pf: nombre del "Preparador físico".',
+              '2. dt: campo "Director técnico" (cadena vacía si está en blanco).',
+              '3. at: campo "Asistente técnico" (cadena vacía si está en blanco).',
+              '4. pf: campo "Preparador físico" (cadena vacía si está en blanco).',
               '5. formacion: si está indicada usa una de ("4-4-2", "4-3-3", "4-2-3-1", "3-5-2", "5-3-2", "4-1-4-1"), si no, "".',
-              '6. titulares: jugadores de la tabla principal superior (hasta 11), con num (columna "No. Cam" / número de camiseta) y nombre (columna "Nombre del jugador").',
+              '6. titulares: jugadores de la tabla principal superior (hasta 11), con num (columna "No. Cam", número de camiseta) y nombre (columna "Nombre del jugador").',
               '7. suplentes: jugadores de la sección inferior "Sustitutos" (hasta 11), con num (columna "No. Cam") y nombre (columna "Nombre del jugador").',
-              'Corrige ortografía básica de legibilidad manteniendo los nombres propios, mayúsculas y minúsculas reales sin omitir ningún jugador visible. Si algún campo está vacío o ilegible, déjalo como "".',
+              'Corrige ortografía básica manteniendo los nombres propios y mayúsculas/minúsculas tal como se leen. Incluye a TODOS los jugadores, titulares y sustitutos, sin omitir ninguno. No inventes datos.',
             ].join('\n'),
           },
         ],
@@ -186,29 +206,35 @@ async function startServer() {
     } catch (error) {
       if (error instanceof Error && error.message === 'GEMINI_API_KEY_NOT_CONFIGURED') {
         res.status(500).json({
+          code: 'API_KEY_MISSING',
           error: 'Falta configurar GEMINI_API_KEY en el panel Settings > Secrets del entorno.',
         });
         return;
       }
-      console.error('Error en /api/scan-roster:', error);
       const rawMsg = error instanceof Error ? error.message : 'Error interno al procesar la imagen con Gemini.';
       const lower = rawMsg.toLowerCase();
       if (lower.includes('free tier is not available') || lower.includes('permission_denied') || lower.includes('403')) {
+        geminiBillingRequiredUntil = Date.now() + 10 * 60 * 1000;
+        console.warn('Gemini /api/scan-roster requiere facturación activa (403); activando alternativa OCR local.');
         res.status(403).json({
+          code: 'BILLING_REQUIRED',
           error:
-            'Tu clave de Gemini requiere facturación activa para procesar imágenes en este proyecto (revisa Settings > Secrets o Facturación en AI Studio). Mientras tanto puedes usar "Importar CSV".',
+            'Tu clave de Gemini requiere facturación activa para procesar imágenes en este proyecto (Settings > Secrets o https://aistudio.google.com/billing). Mientras tanto puedes usar OCR local o "Importar CSV".',
         });
         return;
       }
+      console.error('Error en /api/scan-roster:', rawMsg);
       if (lower.includes('api_key_invalid') || lower.includes('api key not valid')) {
         res.status(400).json({
+          code: 'API_KEY_INVALID',
           error: 'La clave GEMINI_API_KEY no es válida. Verifica la clave configurada en Settings > Secrets.',
         });
         return;
       }
       if (lower.includes('resource_exhausted') || lower.includes('429')) {
         res.status(429).json({
-          error: 'Se alcanzó el límite de consultas de Gemini. Intenta de nuevo en unos momentos o usa "Importar CSV".',
+          code: 'QUOTA_EXCEEDED',
+          error: 'Se alcanzó el límite de consultas de Gemini. Intenta de nuevo en unos momentos o usa OCR local / "Importar CSV".',
         });
         return;
       }

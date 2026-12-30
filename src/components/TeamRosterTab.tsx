@@ -6,13 +6,17 @@ import {
   Camera,
   CheckCircle2,
   ClipboardCopy,
+  Download,
+  ExternalLink,
   FileSpreadsheet,
   Image as ImageIcon,
   Loader2,
+  Plus,
   RefreshCw,
   Trash2,
   TriangleAlert,
   Upload,
+  X,
 } from 'lucide-react';
 import type {
   MatchMediaItem,
@@ -24,6 +28,8 @@ import type {
   TeamSide,
 } from '../types';
 import {
+  buildRosterCsv,
+  buildRosterCsvFilename,
   compressImageFile,
   compressThumbnailDataUrl,
   FORMATIONS,
@@ -33,8 +39,10 @@ import {
   getUniformColorLabel,
   parseRosterCsv,
   ROSTER_CSV_EXTRACTION_PROMPT,
+  type RosterCsvRow,
   TEAM_UNIFORM_COLORS,
 } from '../utils/matchHelpers';
+import { runLocalRosterOcr } from '../utils/localOcr';
 
 interface TeamRosterTabProps {
   side: TeamSide;
@@ -58,6 +66,8 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
   onNotify,
 }) => {
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+  const toolFileInputRef = useRef<HTMLInputElement | null>(null);
+  const csvReviewRef = useRef<HTMLDivElement | null>(null);
   const cameraInputId = `roster-camera-${side}`;
   const galleryInputId = `roster-gallery-${side}`;
 
@@ -75,6 +85,45 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
   const [csvPanelOpen, setCsvPanelOpen] = useState(false);
   const [csvText, setCsvText] = useState('');
   const [csvError, setCsvError] = useState('');
+  const [csvReviewOpen, setCsvReviewOpen] = useState(false);
+  const [csvRows, setCsvRows] = useState<RosterCsvRow[]>([]);
+  const [csvMeta, setCsvMeta] = useState<{
+    equipo: string;
+    dt: string;
+    at: string;
+    pf: string;
+    formacion: string;
+  }>({
+    equipo: '',
+    dt: '',
+    at: '',
+    pf: '',
+    formacion: '',
+  });
+  const [showRawCsv, setShowRawCsv] = useState(false);
+  const [ocrState, setOcrState] = useState<{
+    running: boolean;
+    status: string;
+    progress: number;
+    rawText: string;
+  }>({
+    running: false,
+    status: '',
+    progress: 0,
+    rawText: '',
+  });
+  const [showOcrRawText, setShowOcrRawText] = useState(false);
+  const [htmlToolOpen, setHtmlToolOpen] = useState(false);
+  const [toolPhotoUrl, setToolPhotoUrl] = useState('');
+  const [toolPhotoMeta, setToolPhotoMeta] = useState<{
+    base64: string;
+    mimeType: string;
+    fileName: string;
+  } | null>(null);
+  const [toolExtracting, setToolExtracting] = useState(false);
+  const [toolStatusMsg, setToolStatusMsg] = useState('');
+  const [toolStatusIsError, setToolStatusIsError] = useState(false);
+  const toolFileInputId = `planilla-csv-file-${side}`;
 
   const isLocal = side === 'local';
   const titleLabel = isLocal ? 'Equipo Local' : 'Equipo Visitante';
@@ -114,19 +163,213 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
     onChangeTeam({ ...team, [group]: nextGroup });
   };
 
+  const applyExtractedToTeam = (
+    extractedRows: RosterCsvRow[],
+    nextMeta: {
+      equipo: string;
+      dt: string;
+      at: string;
+      pf: string;
+      formacion: string;
+    },
+    overwriteTeamName: boolean
+  ): { titulares: number; suplentes: number } => {
+    const generatedCsv = buildRosterCsv(extractedRows, nextMeta);
+    let appliedCounts = { titulares: 0, suplentes: 0 };
+
+    if (extractedRows.length > 0) {
+      const parsed = parseRosterCsv(generatedCsv);
+      appliedCounts = {
+        titulares: parsed.titulares.length,
+        suplentes: parsed.suplentes.length,
+      };
+      const nextTitulares = team.titulares.map((existing, i) => {
+        const item = parsed.titulares[i];
+        if (!item) return existing;
+        return {
+          ...existing,
+          num: item.num || existing.num,
+          nombre: item.nombre,
+        };
+      });
+      const nextSuplentes = Array.from({ length: 11 }, (_, i) => {
+        const existing = team.suplentes[i] ?? {
+          num: String(i + 12),
+          nombre: '',
+          categoria: '' as PlayerCategory,
+          camb: false,
+          gol: 0,
+          ta: false,
+          tr: false,
+        };
+        const item = parsed.suplentes[i];
+        if (!item) return existing;
+        return {
+          ...existing,
+          num: item.num || existing.num,
+          nombre: item.nombre,
+        };
+      });
+      onChangeTeam({
+        ...team,
+        nombre: overwriteTeamName && nextMeta.equipo.trim() ? nextMeta.equipo.trim() : team.nombre,
+        dt: parsed.dt || nextMeta.dt || team.dt,
+        at: parsed.at || nextMeta.at || team.at,
+        pf: parsed.pf || nextMeta.pf || team.pf,
+        formacion: nextMeta.formacion || team.formacion,
+        titulares: nextTitulares,
+        suplentes: nextSuplentes,
+      });
+    } else if (overwriteTeamName || nextMeta.dt || nextMeta.at || nextMeta.pf) {
+      onChangeTeam({
+        ...team,
+        nombre: overwriteTeamName && nextMeta.equipo.trim() ? nextMeta.equipo.trim() : team.nombre,
+        dt: nextMeta.dt || team.dt,
+        at: nextMeta.at || team.at,
+        pf: nextMeta.pf || team.pf,
+        formacion: nextMeta.formacion || team.formacion,
+      });
+    }
+    return appliedCounts;
+  };
+
+  const handleConvertPhotoLocalOcr = async (
+    sourceDataUrl?: string
+  ): Promise<{ ok: boolean; count: number; error?: string }> => {
+    const imgUrl = sourceDataUrl || scanState.previewUrl;
+    if (!imgUrl) {
+      const msg = 'Primero selecciona una foto en Fototeca o Cámara.';
+      onNotify(msg, 'warning');
+      return { ok: false, count: 0, error: msg };
+    }
+
+    setCsvReviewOpen(true);
+    setOcrState({
+      running: true,
+      status: 'Preparando imagen para OCR local...',
+      progress: 5,
+      rawText: '',
+    });
+
+    try {
+      const result = await runLocalRosterOcr(imgUrl, (info) => {
+        setOcrState((prev) => ({
+          ...prev,
+          running: true,
+          status: info.status,
+          progress: info.progress,
+        }));
+      });
+
+      const nextMeta = {
+        equipo: result.equipo || csvMeta.equipo || team.nombre,
+        dt: result.dt || csvMeta.dt || team.dt,
+        at: result.at || csvMeta.at || team.at,
+        pf: result.pf || csvMeta.pf || team.pf,
+        formacion: csvMeta.formacion || team.formacion,
+      };
+
+      const rowsToSet: RosterCsvRow[] =
+        result.rows.length > 0 ? result.rows : [{ num: '', nombre: '', rol: 'Titular' }];
+
+      setCsvMeta(nextMeta);
+      setCsvRows(rowsToSet);
+      setShowRawCsv(true);
+      setOcrState({
+        running: false,
+        status:
+          result.rows.length > 0
+            ? `Listo: ${result.rows.length} filas detectadas en la foto`
+            : 'No se detectaron filas automáticas; revisa el texto bruto detectado abajo.',
+        progress: 100,
+        rawText: result.rawText,
+      });
+
+      if (result.rows.length > 0) {
+        const applied = applyExtractedToTeam(result.rows, nextMeta, Boolean(result.equipo));
+        setScanState((prev) => ({
+          status: 'done',
+          previewUrl: prev.previewUrl || imgUrl,
+          message: `${result.rows.length} jugadores convertidos a CSV (OCR local)`,
+          detail: `${applied.titulares} titulares y ${applied.suplentes} suplentes cargados. Revisa posibles errores de escritura manuscrita y pulsa "Descargar CSV".`,
+        }));
+        onNotify(
+          `Foto convertida a CSV: ${result.rows.length} jugadores detectados. Revisa y descarga el archivo CSV.`,
+          'success'
+        );
+      } else {
+        setShowOcrRawText(true);
+        setScanState((prev) => ({
+          status: 'error',
+          previewUrl: prev.previewUrl || imgUrl,
+          message: 'La foto no arrojó filas automáticas',
+          detail: 'Revisa el texto detectado abajo o edita las filas manualmente y pulsa "Descargar CSV".',
+        }));
+        onNotify(
+          'OCR finalizado, pero la foto requiere revisión manual. Revisa el texto detectado para completar el CSV.',
+          'warning'
+        );
+      }
+
+      setTimeout(() => {
+        csvReviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 120);
+
+      return { ok: true, count: result.rows.length };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo ejecutar la lectura local OCR.';
+      setOcrState({
+        running: false,
+        status: msg,
+        progress: 0,
+        rawText: '',
+      });
+      setScanState((prev) => ({
+        status: 'error',
+        previewUrl: prev.previewUrl || imgUrl,
+        message: 'Error en OCR local',
+        detail: msg,
+      }));
+      onNotify(msg, 'error');
+      return { ok: false, count: 0, error: msg };
+    }
+  };
+
   const handleImageSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
+    let compressedPreview = '';
     try {
-      const compressed = await compressImageFile(file, 1400, 0.85);
+      const compressed = await compressImageFile(file, 1800, 0.85);
+      compressedPreview = compressed.dataUrl;
       setScanState({
         status: 'scanning',
         previewUrl: compressed.dataUrl,
-        message: 'Analizando planilla con Gemini IA...',
+        message: 'Leyendo la planilla y generando CSV...',
         detail: `Archivo: ${file.name} (${Math.round(file.size / 1024)} KB)`,
       });
+
+      try {
+        const healthResp = await fetch('/api/health');
+        if (healthResp.ok) {
+          const health = (await healthResp.json()) as {
+            geminiConfigured?: boolean;
+            geminiBillingRequired?: boolean;
+          };
+          if (health.geminiBillingRequired || health.geminiConfigured === false) {
+            onNotify(
+              'Gemini requiere facturación activa en este proyecto. Convirtiendo foto a CSV con OCR local...',
+              'warning'
+            );
+            await handleConvertPhotoLocalOcr(compressed.dataUrl);
+            return;
+          }
+        }
+      } catch {
+        // Proceed to normal scan attempt
+      }
 
       const response = await fetch('/api/scan-roster', {
         method: 'POST',
@@ -138,53 +381,40 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
       });
 
       const rawRespText = await response.text();
-      let payload: (ScanRosterResponse & { error?: string }) | null = null;
+      let payload: (ScanRosterResponse & { error?: string; code?: string }) | null = null;
       try {
-        payload = JSON.parse(rawRespText) as ScanRosterResponse & { error?: string };
+        payload = JSON.parse(rawRespText) as ScanRosterResponse & { error?: string; code?: string };
       } catch {
         throw new Error(
-          'El servidor de escaneo no respondió correctamente. Usa "Importar CSV" para cargar los jugadores de inmediato.'
+          'El servidor de escaneo no respondió correctamente. Usando lectura local OCR...'
         );
       }
       if (!response.ok || !payload) {
         throw new Error(payload?.error || `Error del servidor (${response.status})`);
       }
 
-      const nextTitulares = [...team.titulares];
+      const extractedRows: RosterCsvRow[] = [];
       if (Array.isArray(payload.titulares)) {
-        for (let i = 0; i < 11; i++) {
-          const item = payload.titulares[i];
-          if (item) {
-            nextTitulares[i] = {
-              ...nextTitulares[i],
-              num: item.num ? String(item.num).trim() : nextTitulares[i].num,
-              nombre: item.nombre ? String(item.nombre).trim() : nextTitulares[i].nombre,
-            };
+        for (const item of payload.titulares) {
+          const num = String(item?.num ?? '').trim();
+          const nombre = String(item?.nombre ?? '').trim();
+          if (num || nombre) {
+            extractedRows.push({ num, nombre, rol: 'Titular' });
+          }
+        }
+      }
+      if (Array.isArray(payload.suplentes)) {
+        for (const item of payload.suplentes) {
+          const num = String(item?.num ?? '').trim();
+          const nombre = String(item?.nombre ?? '').trim();
+          if (num || nombre) {
+            extractedRows.push({ num, nombre, rol: 'Sustituto' });
           }
         }
       }
 
-      const nextSuplentes = Array.from({ length: 11 }, (_, i) => {
-        const existing = team.suplentes[i] ?? {
-          num: String(i + 12),
-          nombre: '',
-          camb: false,
-          gol: 0,
-          ta: false,
-          tr: false,
-        };
-        const item = Array.isArray(payload?.suplentes) ? payload.suplentes[i] : undefined;
-        if (!item) return existing;
-        return {
-          ...existing,
-          num: item.num ? String(item.num).trim() : existing.num,
-          nombre: item.nombre ? String(item.nombre).trim() : existing.nombre,
-        };
-      });
-
-      const nextTeam: TeamSheet = {
-        ...team,
-        nombre: payload.nombreEquipo?.trim() ? payload.nombreEquipo.trim() : team.nombre,
+      const nextMeta = {
+        equipo: payload.nombreEquipo?.trim() || team.nombre,
         dt: payload.dt !== undefined ? payload.dt.trim() : team.dt,
         at: payload.at !== undefined ? payload.at.trim() : team.at,
         pf: payload.pf !== undefined ? payload.pf.trim() : team.pf,
@@ -192,11 +422,18 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
           payload.formacion && FORMATIONS[payload.formacion.trim()]
             ? payload.formacion.trim()
             : team.formacion,
-        titulares: nextTitulares,
-        suplentes: nextSuplentes,
       };
 
-      onChangeTeam(nextTeam);
+      setCsvRows(extractedRows);
+      setCsvMeta(nextMeta);
+      setCsvReviewOpen(true);
+      setShowRawCsv(true);
+
+      const appliedCounts = applyExtractedToTeam(
+        extractedRows,
+        nextMeta,
+        Boolean(payload.nombreEquipo?.trim())
+      );
 
       const thumbDataUrl = await compressThumbnailDataUrl(compressed.dataUrl, 480);
       if (thumbDataUrl) {
@@ -206,19 +443,112 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
       setScanState({
         status: 'done',
         previewUrl: compressed.dataUrl,
-        message: 'Nómina extraída y aplicada',
-        detail: 'Verifica los dorsales y nombres; puedes editar cualquier campo directamente.',
+        message: `${extractedRows.length} jugadores encontrados · CSV generado y cargado`,
+        detail: `${appliedCounts.titulares} titulares y ${appliedCounts.suplentes} suplentes aplicados automáticamente. Revisa, corrige o descarga el CSV abajo.`,
       });
-      onNotify(`Nómina de ${nextTeam.nombre} cargada con éxito`, 'success');
+      onNotify(
+        `CSV automático cargado: ${appliedCounts.titulares} titulares y ${appliedCounts.suplentes} suplentes en ${nextMeta.equipo}.`,
+        'success'
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'No se pudo analizar la imagen.';
+      setCsvMeta((prev) => ({
+        equipo: prev.equipo || team.nombre,
+        dt: prev.dt || team.dt,
+        at: prev.at || team.at,
+        pf: prev.pf || team.pf,
+        formacion: prev.formacion || team.formacion,
+      }));
       setScanState((prev) => ({
         status: 'error',
-        previewUrl: prev.previewUrl,
-        message: 'No se pudo leer la imagen',
+        previewUrl: compressedPreview || prev.previewUrl,
+        message: 'Gemini IA no disponible · Convirtiendo foto a CSV con OCR local',
         detail: msg,
       }));
+      if (compressedPreview) {
+        onNotify('Gemini requiere facturación; iniciando conversión local de la foto a CSV...', 'warning');
+        await handleConvertPhotoLocalOcr(compressedPreview);
+      } else {
+        onNotify(msg, 'error');
+      }
+    }
+  };
+
+  const generatedCsvPreview = buildRosterCsv(csvRows, csvMeta);
+
+  const handleApplyReviewedCsv = () => {
+    try {
+      const parsed = parseRosterCsv(generatedCsvPreview);
+      const nextTitulares = team.titulares.map((existing, idx) => {
+        const item = parsed.titulares[idx];
+        if (!item) return existing;
+        return {
+          ...existing,
+          num: item.num || existing.num,
+          nombre: item.nombre,
+        };
+      });
+      const nextSuplentes = Array.from({ length: 11 }, (_, idx) => {
+        const existing = team.suplentes[idx] ?? {
+          num: String(idx + 12),
+          nombre: '',
+          categoria: '' as PlayerCategory,
+          camb: false,
+          gol: 0,
+          ta: false,
+          tr: false,
+        };
+        const item = parsed.suplentes[idx];
+        if (!item) return existing;
+        return {
+          ...existing,
+          num: item.num || existing.num,
+          nombre: item.nombre,
+        };
+      });
+      onChangeTeam({
+        ...team,
+        nombre: csvMeta.equipo.trim() || team.nombre,
+        dt: csvMeta.dt.trim(),
+        at: csvMeta.at.trim(),
+        pf: csvMeta.pf.trim(),
+        formacion:
+          csvMeta.formacion && FORMATIONS[csvMeta.formacion]
+            ? csvMeta.formacion
+            : team.formacion,
+        titulares: nextTitulares,
+        suplentes: nextSuplentes,
+      });
+      onNotify(
+        `Cambios aplicados: ${parsed.titulares.length} titulares y ${parsed.suplentes.length} suplentes actualizados.`,
+        'success'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo aplicar el CSV generado.';
       onNotify(msg, 'error');
+    }
+  };
+
+  const handleDownloadGeneratedCsv = () => {
+    const filename = buildRosterCsvFilename(csvMeta.equipo || team.nombre);
+    const blob = new Blob([generatedCsvPreview], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    onNotify(`Archivo listo: ${filename}`, 'success');
+  };
+
+  const handleCopyGeneratedCsv = async () => {
+    try {
+      await navigator.clipboard.writeText(generatedCsvPreview);
+      onNotify('CSV copiado al portapapeles.', 'success');
+    } catch {
+      onNotify('No se pudo copiar automáticamente; revisa permisos del navegador.', 'warning');
     }
   };
 
@@ -497,8 +827,317 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
               <FileSpreadsheet className="w-4 h-4" />
               Importar CSV
             </button>
+            <a
+              href="https://claude.ai/artifact/BW3NhY7akb729oVXyTp4iQ"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl border font-semibold text-xs flex items-center gap-2 transition-all whitespace-nowrap shrink-0 bg-slate-800 hover:bg-slate-700 border-amber-500/50 text-amber-300"
+            >
+              <ExternalLink className="w-4 h-4" />
+              Planilla a CSV
+            </a>
           </div>
         </div>
+
+        {htmlToolOpen && (
+          <div className="bg-slate-950 border border-amber-500/40 rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+              <div className="min-w-0">
+                <h4 className="text-sm font-bold text-amber-300 flex items-center gap-1.5">
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  Planilla a CSV
+                </h4>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Toma o sube la foto de la planilla, pulsa <strong className="text-emerald-300">Extraer jugadores</strong> y se generará el CSV y se cargará al equipo.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href="/assets/aistudio/Planilla_a_CSV_84d75ac2.html"
+                  download="Planilla_a_CSV.html"
+                  className="h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  HTML original
+                </a>
+                <button
+                  type="button"
+                  aria-label="Cerrar herramienta Planilla a CSV"
+                  onClick={() => setHtmlToolOpen(false)}
+                  className="w-9 h-9 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <input
+              ref={toolFileInputRef}
+              id={toolFileInputId}
+              type="file"
+              accept="image/*,.csv,text/csv"
+              className="sr-only"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                // Si el usuario selecciona directamente un archivo CSV, importarlo al equipo de inmediato
+                if (
+                  file.name.toLowerCase().endsWith('.csv') ||
+                  file.type === 'text/csv'
+                ) {
+                  try {
+                    const text = await file.text();
+                    const parsed = parseRosterCsv(text);
+                    const loadedRows: RosterCsvRow[] = [
+                      ...parsed.titulares.map((p) => ({ num: p.num, nombre: p.nombre, rol: 'Titular' as const })),
+                      ...parsed.suplentes.map((p) => ({ num: p.num, nombre: p.nombre, rol: 'Sustituto' as const })),
+                    ];
+                    setCsvRows(loadedRows);
+                    setCsvMeta({
+                      equipo: team.nombre,
+                      dt: parsed.dt || team.dt,
+                      at: parsed.at || team.at,
+                      pf: parsed.pf || team.pf,
+                      formacion: team.formacion,
+                    });
+                    setShowRawCsv(true);
+                    setCsvReviewOpen(true);
+                    applyCsvText(text);
+                    setToolStatusIsError(false);
+                    setToolStatusMsg(
+                      `CSV "${file.name}" cargado en ${titleLabel}: ${parsed.titulares.length} titulares y ${parsed.suplentes.length} suplentes.`
+                    );
+                    setTimeout(() => {
+                      csvReviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }, 120);
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : 'No se pudo leer el archivo CSV seleccionado.';
+                    setToolStatusIsError(true);
+                    setToolStatusMsg(msg);
+                  }
+                  return;
+                }
+                try {
+                  setToolStatusIsError(false);
+                  setToolStatusMsg('Preparando imagen...');
+                  const compressed = await compressImageFile(file, 1800, 0.85);
+                  setToolPhotoUrl(compressed.dataUrl);
+                  setToolPhotoMeta({
+                    base64: compressed.base64,
+                    mimeType: compressed.mimeType,
+                    fileName: file.name,
+                  });
+                  setScanState({
+                    status: 'idle',
+                    previewUrl: compressed.dataUrl,
+                    message: '',
+                    detail: '',
+                  });
+                  setToolStatusMsg(`Foto lista (${file.name}). Pulsa "Extraer jugadores".`);
+                } catch {
+                  setToolStatusIsError(true);
+                  setToolStatusMsg('No se pudo leer la imagen seleccionada.');
+                }
+              }}
+            />
+
+            <div className="space-y-3">
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => toolFileInputRef.current?.click()}
+                  className="flex-1 min-h-[46px] px-4 py-3 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Camera className="w-4 h-4 text-amber-400" />
+                  Tomar o elegir foto
+                </button>
+                {(toolPhotoUrl || scanState.previewUrl) && (
+                  <button
+                    type="button"
+                    aria-label="Limpiar foto seleccionada"
+                    onClick={() => {
+                      setToolPhotoUrl('');
+                      setToolPhotoMeta(null);
+                      setToolStatusMsg('');
+                      setToolStatusIsError(false);
+                      setScanState({ status: 'idle', previewUrl: '', message: '', detail: '' });
+                    }}
+                    className="min-h-[46px] px-3 rounded-xl border border-slate-700 bg-slate-900 hover:bg-rose-950/50 text-slate-300 hover:text-rose-300 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Limpiar
+                  </button>
+                )}
+              </div>
+
+              {(toolPhotoUrl || scanState.previewUrl) && (
+                <div className="flex justify-center bg-slate-900/70 border border-slate-800 rounded-xl p-2">
+                  <img
+                    src={toolPhotoUrl || scanState.previewUrl}
+                    alt="Vista previa de la planilla"
+                    className="max-h-56 w-auto object-contain rounded-lg"
+                  />
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={toolExtracting || ocrState.running || !(toolPhotoUrl || scanState.previewUrl)}
+                onClick={async () => {
+                  const activeUrl = toolPhotoUrl || scanState.previewUrl;
+                  if (!activeUrl) {
+                    setToolStatusIsError(true);
+                    setToolStatusMsg('Primero elige una foto de la planilla.');
+                    return;
+                  }
+
+                  setToolExtracting(true);
+                  setToolStatusIsError(false);
+                  setToolStatusMsg('Leyendo la planilla...');
+
+                  try {
+                    // Verificar si Gemini tiene facturación activa
+                    let tryGemini = Boolean(toolPhotoMeta);
+                    if (tryGemini) {
+                      try {
+                        const healthResp = await fetch('/api/health');
+                        if (healthResp.ok) {
+                          const health = (await healthResp.json()) as {
+                            geminiConfigured?: boolean;
+                            geminiBillingRequired?: boolean;
+                          };
+                          if (health.geminiBillingRequired || health.geminiConfigured === false) {
+                            tryGemini = false;
+                          }
+                        }
+                      } catch {
+                        tryGemini = false;
+                      }
+                    }
+
+                    if (tryGemini && toolPhotoMeta) {
+                      const resp = await fetch('/api/scan-roster', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          imageBase64: toolPhotoMeta.base64,
+                          mimeType: toolPhotoMeta.mimeType,
+                        }),
+                      });
+                      if (resp.ok) {
+                        const payload = (await resp.json()) as ScanRosterResponse;
+                        const extractedRows: RosterCsvRow[] = [];
+                        if (Array.isArray(payload.titulares)) {
+                          for (const item of payload.titulares) {
+                            const num = String(item?.num ?? '').trim();
+                            const nombre = String(item?.nombre ?? '').trim();
+                            if (num || nombre) extractedRows.push({ num, nombre, rol: 'Titular' });
+                          }
+                        }
+                        if (Array.isArray(payload.suplentes)) {
+                          for (const item of payload.suplentes) {
+                            const num = String(item?.num ?? '').trim();
+                            const nombre = String(item?.nombre ?? '').trim();
+                            if (num || nombre) extractedRows.push({ num, nombre, rol: 'Sustituto' });
+                          }
+                        }
+                        const nextMeta = {
+                          equipo: payload.nombreEquipo?.trim() || team.nombre,
+                          dt: payload.dt !== undefined ? payload.dt.trim() : team.dt,
+                          at: payload.at !== undefined ? payload.at.trim() : team.at,
+                          pf: payload.pf !== undefined ? payload.pf.trim() : team.pf,
+                          formacion:
+                            payload.formacion && FORMATIONS[payload.formacion.trim()]
+                              ? payload.formacion.trim()
+                              : team.formacion,
+                        };
+                        setCsvRows(extractedRows);
+                        setCsvMeta(nextMeta);
+                        setShowRawCsv(true);
+                        setCsvReviewOpen(true);
+                        const applied = applyExtractedToTeam(
+                          extractedRows,
+                          nextMeta,
+                          Boolean(payload.nombreEquipo?.trim())
+                        );
+                        setToolStatusMsg(
+                          `${extractedRows.length} jugadores encontrados y cargados (${applied.titulares} titulares, ${applied.suplentes} suplentes).`
+                        );
+                        onNotify(
+                          `Planilla a CSV lista: ${extractedRows.length} jugadores cargados.`,
+                          'success'
+                        );
+                        return;
+                      }
+                    }
+
+                    // Fallback automático con OCR local real en español (funciona sin facturación)
+                    setToolStatusMsg('Procesando foto en tu dispositivo con OCR local...');
+                    const ocrOutcome = await handleConvertPhotoLocalOcr(activeUrl);
+                    if (!ocrOutcome.ok) {
+                      setToolStatusIsError(true);
+                      setToolStatusMsg(
+                        ocrOutcome.error || 'No se pudo ejecutar la lectura local OCR.'
+                      );
+                    } else if (ocrOutcome.count > 0) {
+                      setToolStatusIsError(false);
+                      setToolStatusMsg(
+                        `Conversión completada: ${ocrOutcome.count} filas detectadas y cargadas. Revisa la tabla y el CSV abajo para corregir o descargar.`
+                      );
+                    } else {
+                      setToolStatusIsError(true);
+                      setToolStatusMsg(
+                        'La foto se leyó, pero no se identificaron filas automáticamente. Revisa el texto detectado abajo o edita la tabla manualmente.'
+                      );
+                    }
+                  } catch {
+                    setToolStatusIsError(true);
+                    setToolStatusMsg(
+                      'No se pudo extraer automáticamente. Intenta con una foto más nítida o edita las filas abajo.'
+                    );
+                    setCsvReviewOpen(true);
+                  } finally {
+                    setToolExtracting(false);
+                  }
+                }}
+                className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+              >
+                {toolExtracting || ocrState.running ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Extrayendo jugadores...
+                  </>
+                ) : (
+                  <>
+                    <FileSpreadsheet className="w-4 h-4" />
+                    Extraer jugadores
+                  </>
+                )}
+              </button>
+
+              {(toolStatusMsg || ocrState.running) && (
+                <div className="space-y-1.5">
+                  <div
+                    className={`text-xs font-medium ${
+                      toolStatusIsError ? 'text-rose-400' : 'text-emerald-300'
+                    }`}
+                  >
+                    {ocrState.running ? `${ocrState.status} (${ocrState.progress}%)` : toolStatusMsg}
+                  </div>
+                  {ocrState.running && (
+                    <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-400 transition-all duration-200"
+                        style={{ width: `${ocrState.progress}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {csvPanelOpen && (
           <div className="bg-slate-950/90 border border-sky-500/35 rounded-xl p-3.5 space-y-3">
@@ -573,7 +1212,7 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
               <img
                 src={scanState.previewUrl}
                 alt="Vista previa de planilla escaneada"
-                className="w-14 h-14 object-cover rounded-lg border border-slate-700 shrink-0"
+                className="w-16 h-16 object-cover rounded-lg border border-slate-700 shrink-0"
               />
             )}
             <div className="min-w-0 flex-1">
@@ -589,6 +1228,343 @@ export const TeamRosterTab: React.FC<TeamRosterTabProps> = ({
               </div>
               <p className="text-xs text-slate-400 mt-0.5 break-words">{scanState.detail}</p>
             </div>
+            {scanState.status === 'done' && csvRows.length > 0 && !csvReviewOpen && (
+              <button
+                type="button"
+                onClick={() => setCsvReviewOpen(true)}
+                className="h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 text-xs font-semibold whitespace-nowrap shrink-0"
+              >
+                Ver CSV
+              </button>
+            )}
+            {scanState.status === 'error' && scanState.previewUrl && !csvReviewOpen && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCsvMeta((prev) => ({
+                    equipo: prev.equipo || team.nombre,
+                    dt: prev.dt || team.dt,
+                    at: prev.at || team.at,
+                    pf: prev.pf || team.pf,
+                    formacion: prev.formacion || team.formacion,
+                  }));
+                  if (csvRows.length === 0) {
+                    setCsvRows([{ num: '', nombre: '', rol: 'Titular' }]);
+                  }
+                  setCsvReviewOpen(true);
+                }}
+                className="h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 text-xs font-semibold whitespace-nowrap shrink-0"
+              >
+                Abrir editor CSV
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Planilla a CSV: revisión editable, descarga y reaplicación automática */}
+        {csvReviewOpen && (
+          <div
+            ref={csvReviewRef}
+            className="bg-slate-950 border border-emerald-500/40 rounded-xl p-3.5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+              <div>
+                <h4 className="text-xs font-bold text-emerald-400 flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4" />
+                  Planilla a CSV ({csvRows.length} jugadores)
+                </h4>
+                <p className="text-[11px] text-slate-400">
+                  Los datos ya se cargaron al equipo. Revisa, edita o descarga el archivo CSV si lo necesitas.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Cerrar panel Planilla a CSV"
+                onClick={() => setCsvReviewOpen(false)}
+                className="w-8 h-8 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400 hover:text-white flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {scanState.previewUrl && (
+              <div className="space-y-2.5 bg-slate-900/70 border border-slate-800 rounded-lg p-2.5">
+                <div className="flex justify-center">
+                  <img
+                    src={scanState.previewUrl}
+                    alt="Planilla de partido seleccionada"
+                    className="max-h-52 w-auto object-contain rounded"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    disabled={ocrState.running}
+                    onClick={() => void handleConvertPhotoLocalOcr()}
+                    className="h-9 px-3.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-xs font-bold flex items-center gap-1.5 transition-colors"
+                  >
+                    {ocrState.running ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                    )}
+                    {ocrState.running
+                      ? 'Convirtiendo foto a CSV...'
+                      : 'Convertir foto a CSV (OCR local)'}
+                  </button>
+                  <label
+                    htmlFor={galleryInputId}
+                    className="h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
+                    Elegir otra foto
+                  </label>
+                </div>
+                {(ocrState.running || ocrState.status) && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-slate-300">
+                      <span>{ocrState.status}</span>
+                      {ocrState.progress > 0 && (
+                        <span className="font-mono font-bold text-amber-300">
+                          {ocrState.progress}%
+                        </span>
+                      )}
+                    </div>
+                    {ocrState.running && (
+                      <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full bg-amber-400 transition-all duration-200"
+                          style={{ width: `${ocrState.progress}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="overflow-x-auto border border-slate-800 rounded-lg">
+              <table className="w-full min-w-[460px] text-xs border-collapse">
+                <thead className="bg-slate-900 text-slate-400">
+                  <tr>
+                    <th className="text-left px-2 py-2 w-16">N.º</th>
+                    <th className="text-left px-2 py-2">Nombre</th>
+                    <th className="text-left px-2 py-2 w-32">Rol</th>
+                    <th className="w-10 px-2 py-2" aria-label="Eliminar" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {csvRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="text-center text-slate-500 py-3">
+                        No se detectaron jugadores. Agrega filas manualmente o sube una foto más nítida.
+                      </td>
+                    </tr>
+                  ) : (
+                    csvRows.map((row, idx) => (
+                      <tr key={`csv-row-${idx}`} className="bg-slate-950/60">
+                        <td className="p-1.5">
+                          <input
+                            type="text"
+                            value={row.num}
+                            aria-label="Número"
+                            onChange={(e) =>
+                              setCsvRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, num: e.target.value } : r))
+                              )
+                            }
+                            className="w-14 h-9 bg-slate-900 border border-slate-700 rounded-lg px-2 text-center font-mono font-bold text-white focus:border-emerald-500 focus:outline-none"
+                          />
+                        </td>
+                        <td className="p-1.5">
+                          <input
+                            type="text"
+                            value={row.nombre}
+                            aria-label="Nombre del jugador"
+                            onChange={(e) =>
+                              setCsvRows((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, nombre: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="w-full h-9 bg-slate-900 border border-slate-700 rounded-lg px-2.5 text-white focus:border-emerald-500 focus:outline-none"
+                          />
+                        </td>
+                        <td className="p-1.5">
+                          <select
+                            aria-label="Rol del jugador"
+                            value={row.rol}
+                            onChange={(e) =>
+                              setCsvRows((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx
+                                    ? {
+                                        ...r,
+                                        rol:
+                                          e.target.value === 'Titular' ? 'Titular' : 'Sustituto',
+                                      }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full h-9 bg-slate-900 border border-slate-700 rounded-lg px-2 text-white focus:border-emerald-500 focus:outline-none"
+                          >
+                            <option value="Titular">Titular</option>
+                            <option value="Sustituto">Sustituto</option>
+                          </select>
+                        </td>
+                        <td className="p-1.5 text-center">
+                          <button
+                            type="button"
+                            aria-label="Eliminar fila"
+                            onClick={() =>
+                              setCsvRows((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="w-8 h-8 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-900 inline-flex items-center justify-center"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Equipo</label>
+                <input
+                  type="text"
+                  value={csvMeta.equipo}
+                  onChange={(e) => setCsvMeta((m) => ({ ...m, equipo: e.target.value }))}
+                  className="w-full h-9 bg-slate-900 border border-slate-700 rounded-lg px-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Técnico</label>
+                <input
+                  type="text"
+                  value={csvMeta.dt}
+                  onChange={(e) => setCsvMeta((m) => ({ ...m, dt: e.target.value }))}
+                  className="w-full h-9 bg-slate-900 border border-slate-700 rounded-lg px-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Asistente</label>
+                <input
+                  type="text"
+                  value={csvMeta.at}
+                  onChange={(e) => setCsvMeta((m) => ({ ...m, at: e.target.value }))}
+                  className="w-full h-9 bg-slate-900 border border-slate-700 rounded-lg px-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Preparador</label>
+                <input
+                  type="text"
+                  value={csvMeta.pf}
+                  onChange={(e) => setCsvMeta((m) => ({ ...m, pf: e.target.value }))}
+                  className="w-full h-9 bg-slate-900 border border-slate-700 rounded-lg px-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setCsvRows((prev) => [...prev, { num: '', nombre: '', rol: 'Sustituto' }])
+                }
+                className="h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Agregar jugador
+              </button>
+              <button
+                type="button"
+                disabled={csvRows.length === 0}
+                onClick={handleApplyReviewedCsv}
+                className="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-xs font-semibold flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Aplicar cambios al equipo
+              </button>
+              <button
+                type="button"
+                disabled={csvRows.length === 0}
+                onClick={handleDownloadGeneratedCsv}
+                className="h-9 px-3.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-45 text-white text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Descargar CSV
+              </button>
+              <button
+                type="button"
+                disabled={csvRows.length === 0}
+                onClick={() => void handleCopyGeneratedCsv()}
+                className="h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-45 border border-slate-700 text-amber-300 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <ClipboardCopy className="w-3.5 h-3.5" />
+                Copiar CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowRawCsv((prev) => !prev)}
+                className="h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-medium ml-auto"
+              >
+                {showRawCsv ? 'Ocultar vista previa CSV' : 'Ver vista previa CSV'}
+              </button>
+            </div>
+
+            {showRawCsv && (
+              <pre className="bg-slate-900 border border-slate-800 rounded-lg p-3 text-[11px] font-mono text-emerald-200 overflow-x-auto whitespace-pre max-h-56">
+                {generatedCsvPreview}
+              </pre>
+            )}
+
+            {ocrState.rawText && (
+              <div className="space-y-2 pt-1 border-t border-slate-800">
+                <div className="bg-amber-950/35 border border-amber-500/40 rounded-lg p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-amber-200">
+                  <span>
+                    <strong>Nota sobre letra manuscrita:</strong> el OCR local gratuito suele confundir trazos a mano y líneas de tabla. Para máxima precisión activa facturación de Gemini en <strong>Settings &gt; Secrets</strong>, o copia el prompt CSV para convertir la foto en tu IA y pégala en <strong>Importar CSV</strong>.
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyPrompt()}
+                      className="h-8 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-200 font-semibold whitespace-nowrap inline-flex items-center gap-1"
+                    >
+                      <ClipboardCopy className="w-3 h-3" />
+                      Copiar prompt CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCsvPanelOpen(true)}
+                      className="h-8 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold whitespace-nowrap"
+                    >
+                      Importar CSV
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowOcrRawText((prev) => !prev)}
+                  className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-2"
+                >
+                  {showOcrRawText
+                    ? 'Ocultar texto bruto detectado de la foto (OCR)'
+                    : 'Ver texto bruto detectado de la foto (OCR)'}
+                </button>
+                {showOcrRawText && (
+                  <pre className="bg-slate-900 border border-slate-800 rounded-lg p-3 text-[11px] font-mono text-slate-300 overflow-x-auto whitespace-pre-wrap max-h-48">
+                    {ocrState.rawText}
+                  </pre>
+                )}
+              </div>
+            )}
           </div>
         )}
 

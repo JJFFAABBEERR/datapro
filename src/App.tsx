@@ -1795,6 +1795,7 @@ export default function App() {
         {/* Tab 2: Local */}
         {currentMatch && activeTab === 'local' && (
           <TeamRosterTab
+            key={`${currentMatch.id}-local`}
             side="local"
             team={currentMatch.local}
             mediaItems={mediaItems}
@@ -1809,6 +1810,7 @@ export default function App() {
         {/* Tab 3: Visitante */}
         {currentMatch && activeTab === 'visitante' && (
           <TeamRosterTab
+            key={`${currentMatch.id}-visitante`}
             side="visitante"
             team={currentMatch.visitante}
             mediaItems={mediaItems}

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Planilla a CSV</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1a1d21;--mu:#6b7280;--bd:#e2e5ea;--ac:#15803d;--act:#fff;--er:#b91c1c;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111418;--card:#1b1f25;--tx:#eceef1;--mu:#9aa3af;--bd:#2c323a;--ac:#22c55e;--act:#06210f;--er:#f87171;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111418;--card:#1b1f25;--tx:#eceef1;--mu:#9aa3af;--bd:#2c323a;--ac:#22c55e;--act:#06210f;--er:#f87171;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px;max-width:640px;margin-inline:auto}
+h1{font-size:20px;margin:4px 0 2px}p.s{color:var(--mu);margin:0 0 14px;font-size:14px}
+.c{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:12px}
+label.l{display:block;font-size:13px;color:var(--mu);margin:8px 0 3px}
+input[type=text],input[type=number]{width:100%;padding:10px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit}
+button,.btn{display:block;width:100%;padding:14px;border:0;border-radius:12px;background:var(--ac);color:var(--act);font:600 16px inherit;font-family:inherit;text-align:center;cursor:pointer;margin-top:10px}
+button.sec,.btn.sec{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+button:disabled{opacity:.5}
+#prev{width:100%;max-height:220px;object-fit:contain;border-radius:10px;margin-top:10px;display:none}
+#msg{font-size:14px;margin-top:8px;color:var(--mu)}#msg.e{color:var(--er)}
+pre{background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:10px;font-size:12px;overflow-x:auto;white-space:pre;margin:12px 0 0}
+.w{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:560px}
+th{font-size:12px;color:var(--mu);text-align:left;padding:4px}td{padding:2px}
+td input{width:100%;padding:7px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx);font:14px inherit;font-family:inherit}
+td.n input{width:56px}td.x button{margin:0;padding:6px 10px;width:auto;background:transparent;color:var(--er);font-size:16px}
+</style>
+</head>
+<body>
+<h1>⚽ Planilla a CSV</h1>
+<p class="s">Toma o sube la foto de la planilla de partido y descarga el CSV.</p>
+
+<div class="c">
+  <input id="f" type="file" accept="image/*" hidden>
+  <button id="pick" class="sec">📷 Tomar o elegir foto</button>
+  <img id="prev" alt="Vista previa de la planilla">
+  <button id="go" disabled>Extraer jugadores</button>
+  <div id="msg"></div>
+</div>
+
+<div class="c" id="res" style="display:none">
+  <div class="w"><table><thead><tr><th>N.º</th><th>Nombre</th><th>Rol</th><th></th></tr></thead><tbody id="tb"></tbody></table></div>
+  <label class="l">Técnico</label><input type="text" id="tec">
+  <label class="l">Asistente</label><input type="text" id="asi">
+  <label class="l">Preparador</label><input type="text" id="pre">
+  <button id="add" class="sec">+ Agregar jugador</button>
+  <button id="dl">⬇️ Descargar CSV</button>
+  <button id="cp" class="sec">Copiar CSV</button>
+  <pre id="out"></pre>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const COLS=["Numero","Nombre","Rol","Tecnico","Asistente","Preparador"];
+let blob=null,sample=null,dls=null,rows=[],team="equipo";
+const msg=(t,e)=>{$("msg").textContent=t;$("msg").className=e?"e":""};
+
+(async()=>{
+  try{sample=await claude.use("sample")}catch(e){}
+  try{dls=await claude.use("downloads")}catch(e){}
+  if(!sample)msg("Esta función necesita abrirse dentro de Claude.",true);
+})();
+
+$("pick").onclick=()=>$("f").click();
+$("f").onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  try{
+    const bmp=await createImageBitmap(file);
+    const k=Math.min(1,1800/Math.max(bmp.width,bmp.height));
+    const cv=document.createElement("canvas");cv.width=Math.round(bmp.width*k);cv.height=Math.round(bmp.height*k);
+    cv.getContext("2d").drawImage(bmp,0,0,cv.width,cv.height);
+    blob=await new Promise(r=>cv.toBlob(r,"image/jpeg",.85));
+    $("prev").src=URL.createObjectURL(blob);$("prev").style.display="block";
+    $("go").disabled=false;msg("");
+  }catch(err){msg("No se pudo leer la imagen.",true)}
+};
+
+$("go").onclick=async()=>{
+  if(!sample||!blob)return;
+  $("go").disabled=true;msg("Leyendo la planilla…");
+  const prompt=`Eres experto en extraer datos de documentos manuscritos de fútbol amateur. La imagen es una PLANILLA DE PARTIDO.
+Responde SOLO con JSON: {"equipo":string,"tecnico":string,"asistente":string,"preparador":string,"jugadores":[{"numero":string,"nombre":string,"rol":"Titular"|"Sustituto"}]}.
+- numero: columna "No. Cam" (número de camiseta).
+- nombre: columna "Nombre del jugador". Corrige ortografía básica, conserva los nombres propios y las mayúsculas/minúsculas como se leen.
+- rol: "Titular" si el jugador está en la tabla principal superior; "Sustituto" si está en la sección inferior "Sustitutos".
+- tecnico, asistente, preparador: campos "Director técnico", "Asistente técnico" y "Preparador físico"; cadena vacía si están en blanco.
+Incluye a TODOS los jugadores, titulares y sustitutos, sin omitir ninguno. No inventes datos.`;
+  try{
+    const d=await sample.json(prompt,{images:[blob],modelTier:"default"});
+    team=(d.equipo||"equipo").trim();
+    rows=(d.jugadores||[]).map(j=>({n:j.nombre||"",num:j.numero||"",rol:j.rol==="Titular"?"Titular":"Sustituto"}));
+    $("tec").value=d.tecnico||"";$("asi").value=d.asistente||"";$("pre").value=d.preparador||"";draw();$("res").style.display="block";
+    msg(rows.length+" jugadores encontrados. Revisa y corrige si hace falta.");
+    $("res").scrollIntoView({behavior:"smooth"});
+  }catch(err){
+    msg(err&&err.code==="not_granted"?"Necesitas permitir el uso de Claude.":"No se pudo procesar la foto. Intenta con una imagen más nítida.",true);
+  }
+  $("go").disabled=false;
+};
+
+function draw(){
+  const tb=$("tb");tb.innerHTML="";show();
+  rows.forEach((r,i)=>{
+    const tr=document.createElement("tr");
+    [["num","n"],["n",""],["rol",""]].forEach(([k,c])=>{
+      const td=document.createElement("td");td.className=c;
+      const inp=document.createElement("input");inp.type="text";inp.value=r[k];
+      inp.oninput=()=>{r[k]=inp.value;show()};td.appendChild(inp);tr.appendChild(td);
+    });
+    const x=document.createElement("td");x.className="x";
+    const b=document.createElement("button");b.textContent="✕";b.onclick=()=>{rows.splice(i,1);draw()};
+    x.appendChild(b);tr.appendChild(x);tb.appendChild(tr);
+  });
+}
+$("add").onclick=()=>{rows.push({n:"",num:"",rol:"Sustituto"});draw()};
+
+const q=v=>{v=String(v??"");return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+function csv(){
+  const t=$("tec").value,a=$("asi").value,p=$("pre").value;
+  return [COLS.join(",")].concat(rows.map(r=>[r.num,r.n,r.rol,t,a,p].map(q).join(","))).join("\n")+"\n";
+}
+function show(){$("out").textContent=csv()}
+["tec","asi","pre"].forEach(i=>$(i).oninput=show);
+$("dl").onclick=async()=>{
+  const name=(team.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"")||"equipo")+".csv";
+  if(!dls){msg("La descarga no está disponible aquí. Usa «Copiar CSV».",true);return}
+  try{await dls.save({filename:name,data:csv()});msg("Archivo listo: "+name)}
+  catch(e){if(!e||e.code!=="declined")msg("No se pudo descargar. Usa «Copiar CSV».",true)}
+};
+$("cp").onclick=async()=>{
+  try{await navigator.clipboard.writeText(csv());msg("CSV copiado al portapapeles.")}
+  catch(e){msg("No se pudo copiar.",true)}
+};
+</script>
+</body>
+</html>

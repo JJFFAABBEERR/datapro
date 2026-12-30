@@ -542,8 +542,8 @@ export function inferStatPeriodField(
 
 export function compressImageFile(
   file: File,
-  maxWidth = 1400,
-  quality = 0.84
+  maxDimension = 1800,
+  quality = 0.85
 ): Promise<{ base64: string; dataUrl: string; mimeType: string }> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
@@ -551,12 +551,12 @@ export function compressImageFile(
     img.onload = () => {
       try {
         const canvas = document.createElement('canvas');
-        let width = img.naturalWidth || img.width;
-        let height = img.naturalHeight || img.height;
-        if (width > maxWidth) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
-        }
+        const origW = img.naturalWidth || img.width;
+        const origH = img.naturalHeight || img.height;
+        const longest = Math.max(origW, origH, 1);
+        const scale = Math.min(1, maxDimension / longest);
+        const width = Math.max(1, Math.round(origW * scale));
+        const height = Math.max(1, Math.round(origH * scale));
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d');
@@ -800,4 +800,42 @@ export function parseRosterCsv(rawInput: string): ParsedRosterCsvResult {
 
   return { titulares, suplentes, dt, at, pf };
 }
+
+export interface RosterCsvRow {
+  num: string;
+  nombre: string;
+  rol: 'Titular' | 'Sustituto';
+}
+
+const ROSTER_CSV_COLUMNS = ['Numero', 'Nombre', 'Rol', 'Tecnico', 'Asistente', 'Preparador'];
+
+function escapeCsvCell(value: string): string {
+  const s = String(value ?? '');
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export function buildRosterCsv(
+  rows: RosterCsvRow[],
+  meta: { dt: string; at: string; pf: string }
+): string {
+  const lines = [ROSTER_CSV_COLUMNS.join(',')];
+  for (const r of rows) {
+    lines.push(
+      [r.num, r.nombre, r.rol, meta.dt, meta.at, meta.pf].map(escapeCsvCell).join(',')
+    );
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+export function buildRosterCsvFilename(teamName: string): string {
+  const slug = String(teamName ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+  return `${slug || 'equipo'}.csv`;
+}
+
 
